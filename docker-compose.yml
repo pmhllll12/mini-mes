@@ -18,6 +18,8 @@ services:
     restart: unless-stopped
 
   api:
+    # simulator가 이 이름으로 api 이미지를 재사용 - 지정하지 않으면 폴더 이름(프로젝트 이름)에 따라 이미지 이름이 달라짐
+    image: mini-mes-api
     build:
       context: ./api
     environment:
@@ -53,9 +55,11 @@ services:
     profiles: ["sim"]
     volumes:
       - ./simulator:/sim:ro
+      # 비전검사 이미지 풀 (vision/make_inspection_pool.py로 생성, test 분할만). 비어 있으면 검사 이미지를 보내지 않음
+      - ./vision/data/inspection_pool:/inspection:ro
     environment:
       PYTHONUNBUFFERED: "1"
-    command: ["python", "/sim/simulate.py", "--api-url", "http://api:8000", "--interval", "5", "--anomaly-rate", "0.05", "--drift-rate", "0.01"]
+    command: ["python", "/sim/simulate.py", "--api-url", "http://api:8000", "--interval", "5", "--anomaly-rate", "0.05", "--drift-rate", "0.01", "--inspection-images", "/inspection"]
     restart: unless-stopped
     depends_on:
       - api
@@ -74,6 +78,21 @@ services:
       db:
         condition: service_healthy
 
+  # 비전검사 판정 워커 (ONNX Runtime CPU). 모델은 vision/export_onnx.py 출력(vision/export/<product_type>/)을 읽기 전용으로 마운트
+  vision-worker:
+    build:
+      context: ./vision-worker
+    environment:
+      DATABASE_URL: postgresql://mes_user:mes_password@db:5432/mini_mes
+      MODEL_DIR: /models
+      INTERVAL_SEC: "5"
+    volumes:
+      - ./vision/export:/models:ro
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+
   prometheus:
     image: prom/prometheus:v2.55.1
     volumes:
@@ -84,6 +103,7 @@ services:
     depends_on:
       - api
       - anomaly-worker
+      - vision-worker
 
   grafana:
     image: grafana/grafana:11.3.0
