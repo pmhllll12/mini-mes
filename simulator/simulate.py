@@ -17,14 +17,24 @@
 --labels-file을 주면 POST /production-logs 응답의 (equipment_id, ts, log_id)와
 이 시뮬레이터가 이상으로 만들었는지(is_anomaly, anomaly_type=spike/drift)를 JSONL로 덧붙여 기록한다 (이상탐지 성능 평가용).
 DB에는 이상 여부를 저장하지 않는다.
+
+--inspection-images DIR을 주면 구간마다 설비별로 --inspection-rate 확률로 DIR/<product_type>/ 아래(재귀) 이미지 1장을
+POST /inspections로 보낸다 (판정은 vision-worker). 설비↔제품 종류(--inspection-map)와 이미지↔생산실적(production_log_id)
+연결은 가상이다 - 공개 데이터셋 이미지를 설비에 배정한 것. 학습에 쓴 이미지가 섞이지 않게 DIR은
+vision/make_inspection_pool.py(test 분할만 복사)로 만든다. 주지 않으면 기존과 완전히 같다.
 """
 import argparse
 import json
 import random
 import time
 from datetime import datetime, timezone
+from pathlib import Path
+from typing import Dict, List
 
 import requests
+
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp"}
+DEFAULT_INSPECTION_MAP = "EQ-001=metal_nut,EQ-002=screw,EQ-003=steel_surface"
 
 EQUIPMENT_IDS = ["EQ-001", "EQ-002", "EQ-003"]
 
@@ -104,6 +114,44 @@ def send_quality_event(api_url: str, equipment_id: str, log_id: int, is_anomaly:
         print(f"[error] {equipment_id} 품질 이벤트 전송 실패: {e}")
 
 
+def parse_inspection_map(spec: str) -> Dict[str, str]:
+    """'EQ-001=metal_nut,EQ-002=screw' -> {설비: 제품 종류}"""
+    out = {}
+    for part in filter(None, (p.strip() for p in spec.split(","))):
+        eq, sep, pt = part.partition("=")
+        if not sep or not eq.strip() or not pt.strip():
+            raise ValueError(f"--inspection-map 형식 오류: {part!r} (설비=제품종류)")
+        out[eq.strip()] = pt.strip()
+    return out
+
+
+def load_inspection_pool(root: str, mapping: Dict[str, str]) -> Dict[str, List[Path]]:
+    """제품 종류별 이미지 목록. 매핑에 있는데 이미지가 없는 종류는 경고 후 제외"""
+    pool = {}
+    for pt in sorted(set(mapping.values())):
+        d = Path(root) / pt
+        files = sorted(p for p in d.rglob("*") if p.is_file() and p.suffix.lower() in IMAGE_EXTS) if d.is_dir() else []
+        if files:
+            pool[pt] = files
+        else:
+            print(f"[simulate] 경고: {d}에 이미지가 없어 {pt} 검사는 보내지 않음")
+    return pool
+
+
+def send_inspection(api_url: str, equipment_id: str, product_type: str, path: Path, root: str,
+                    log_id: int = None) -> None:
+    data = {"equipment_id": equipment_id, "product_type": product_type,
+            "source": path.relative_to(root).as_posix()}
+    if log_id is not None:
+        data["production_log_id"] = str(log_id)
+    try:
+        res = requests.post(f"{api_url}/inspections", data=data,
+                            files={"file": (path.name, path.read_bytes())}, timeout=10)
+        print(f"  -> inspection {product_type} {data['source']} (log_id={log_id}) -> {res.status_code}")
+    except (requests.RequestException, OSError) as e:
+        print(f"[error] {equipment_id} 검사 이미지 전송 실패: {e}")
+
+
 def write_label(labels_file: str, run_id: str, anomaly_rate: float, log: dict, is_anomaly: bool,
                 anomaly_type: str = None, drift_rate: float = 0.0, drift_level: float = None) -> None:
     record = {
@@ -122,12 +170,20 @@ def write_label(labels_file: str, run_id: str, anomaly_rate: float, log: dict, i
 
 
 def run(api_url: str, interval: int, window_sec: int, anomaly_rate: float, max_ticks: int = 0,
-        labels_file: str = "", drift_rate: float = 0.0, drift_len: int = 20, drift_max: float = 1.3):
+        labels_file: str = "", drift_rate: float = 0.0, drift_len: int = 20, drift_max: float = 1.3,
+        inspection_images: str = "", inspection_rate: float = 0.5,
+        inspection_map: str = DEFAULT_INSPECTION_MAP):
     print(f"[simulate] {api_url} 로 {interval}초마다 전송 시작 "
           f"(1회 = {window_sec}초 분량, Ctrl+C로 종료)")
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     if labels_file:
         print(f"[simulate] 라벨 기록: {labels_file} (run_id={run_id})")
+    insp_map, insp_pool = {}, {}
+    if inspection_images:
+        insp_map = parse_inspection_map(inspection_map)
+        insp_pool = load_inspection_pool(inspection_images, insp_map)
+        print(f"[simulate] 검사 이미지: {inspection_images} "
+              f"({', '.join(f'{k} {len(v)}장' for k, v in insp_pool.items())}), 설비당 확률 {inspection_rate}")
     drift_step = {eq_id: 0 for eq_id in EQUIPMENT_IDS}  # 0 = 열화 없음, 1..drift_len = 열화 진행 중
     tick = 0
     while True:
@@ -169,6 +225,11 @@ def run(api_url: str, interval: int, window_sec: int, anomaly_rate: float, max_t
                 if res.status_code == 201 and payload["qty_defect"] > 0:
                     log_id = res.json()["log_id"]
                     send_quality_event(api_url, eq_id, log_id, is_anomaly)
+
+                pt = insp_map.get(eq_id)
+                if pt in insp_pool and random.random() < inspection_rate:
+                    log_id = res.json()["log_id"] if res.status_code == 201 else None
+                    send_inspection(api_url, eq_id, pt, random.choice(insp_pool[pt]), inspection_images, log_id)
             except requests.RequestException as e:
                 print(f"[error] {eq_id} 전송 실패: {e}")
 
@@ -190,7 +251,13 @@ if __name__ == "__main__":
                         help="설비별로 매 구간 점진적 열화가 시작될 확률 (0이면 열화 없음, 기존 동작과 동일)")
     parser.add_argument("--drift-len", type=int, default=20, help="열화 1회의 길이(구간 수)")
     parser.add_argument("--drift-max", type=float, default=1.3, help="열화 끝의 사이클타임 배율")
+    parser.add_argument("--inspection-images", default="",
+                        help="검사 이미지 폴더 (DIR/<product_type>/..., vision/make_inspection_pool.py로 생성, 생략 시 안 보냄)")
+    parser.add_argument("--inspection-rate", type=float, default=0.5, help="구간마다 설비별로 검사 이미지를 보낼 확률")
+    parser.add_argument("--inspection-map", default=DEFAULT_INSPECTION_MAP,
+                        help="설비=제품종류 (쉼표 구분, 가상 배정)")
     args = parser.parse_args()
 
     run(args.api_url, args.interval, args.window_sec, args.anomaly_rate, args.max_ticks, args.labels_file,
-        args.drift_rate, args.drift_len, args.drift_max)
+        args.drift_rate, args.drift_len, args.drift_max, args.inspection_images, args.inspection_rate,
+        args.inspection_map)

@@ -1,0 +1,12 @@
+# 비전 학습·평가용 (로컬 GPU, Windows/Linux). 서빙 컨테이너(vision-worker)와 별도
+# PyTorch는 CUDA 빌드를 먼저 따로 설치한다 (2026-12-02 RTX 3050 6GB, 드라이버 610.88에서 확인):
+#   py -3.12 -m venv .venv-vision
+#   .venv-vision/Scripts/python.exe -m pip install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu130
+#   .venv-vision/Scripts/python.exe -m pip install -r vision/requirements.txt
+# 위 순서를 지켜야 pip가 torch를 CPU 빌드로 바꾸지 않는다 (설치 후 torch.cuda.is_available() 확인)
+anomalib==2.8.0
+ultralytics==8.4.225
+mlflow==3.18.0
+pillow==13.0.0
+numpy==2.5.4
+pytest

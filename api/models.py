@@ -1,7 +1,8 @@
 from sqlalchemy import (
-    Column, String, Integer, Numeric, Boolean, Date, TIMESTAMP, BigInteger, ForeignKey, Float, SmallInteger, text,
+    LargeBinary, Column, String, Integer, Numeric, Boolean, Date, TIMESTAMP, BigInteger, ForeignKey, Float, SmallInteger, text,
     CheckConstraint, Index, UniqueConstraint,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from database import Base
 from machining_quality import SENSOR_COLUMNS
 
@@ -123,3 +124,40 @@ class MachiningPrediction(Base):
     train_rows = Column(Integer, nullable=False)
     train_fail = Column(Integer, nullable=False)
     predicted_at = Column(TIMESTAMP(timezone=True), server_default=text("now()"), nullable=False)
+
+
+class Inspection(Base):
+    """비전 검사 1건 (db/schema.sql과 같은 정의). API가 pending으로 넣고 vision-worker가 판정 결과를 채운다"""
+    __tablename__ = "inspection"
+    __table_args__ = (
+        CheckConstraint("status IN ('pending', 'done', 'error')"),
+        Index("idx_inspection_equipment_ts", "equipment_id", text("ts DESC")),
+        Index("idx_inspection_pending", "inspection_id", postgresql_where=text("status = 'pending'")),
+    )
+
+    inspection_id = Column(BigInteger, primary_key=True, autoincrement=True)
+    equipment_id = Column(String(20), ForeignKey("equipment.equipment_id"), nullable=False)
+    production_log_id = Column(BigInteger, ForeignKey("production_log.log_id"))
+    product_type = Column(String(30), nullable=False)
+    ts = Column(TIMESTAMP(timezone=True), server_default=text("now()"), nullable=False)
+    source = Column(String(200))
+    status = Column(String(10), nullable=False, server_default=text("'pending'"))
+    anomaly_score = Column(Float)
+    threshold = Column(Float)
+    is_defect = Column(Boolean)
+    defect_class = Column(String(50))
+    detections = Column(JSONB)
+    model_version = Column(String(100))
+    error = Column(String)
+    processed_at = Column(TIMESTAMP(timezone=True))
+    quality_event_id = Column(BigInteger, ForeignKey("quality_event.event_id"))
+    created_at = Column(TIMESTAMP(timezone=True), server_default=text("now()"), nullable=False)
+
+
+class InspectionImage(Base):
+    """검사 원본 이미지 (결과 테이블과 분리)"""
+    __tablename__ = "inspection_image"
+
+    inspection_id = Column(BigInteger, ForeignKey("inspection.inspection_id", ondelete="CASCADE"), primary_key=True)
+    content_type = Column(String(30), nullable=False)
+    data = Column(LargeBinary, nullable=False)

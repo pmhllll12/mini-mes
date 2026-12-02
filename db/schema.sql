@@ -161,3 +161,39 @@ CREATE TABLE IF NOT EXISTS machining_prediction (
     train_fail       INTEGER NOT NULL,
     predicted_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- 비전 검사 (10주차). 검사 이미지를 받으면 API가 pending으로 넣고, vision-worker가 판정해 결과를 채운다.
+-- 이미지는 공개 데이터셋(MVTec AD·NEU-DET)이라 설비와의 연결은 시뮬레이터가 배정한 가상 연결 (source에 원본 경로 기록)
+-- product_type이 모델을 고른다: MVTec 카테고리(metal_nut, screw)는 PatchCore 이상탐지, steel_surface는 YOLO 불량 유형 탐지
+CREATE TABLE IF NOT EXISTS inspection (
+    inspection_id     BIGSERIAL PRIMARY KEY,
+    equipment_id      VARCHAR(20) NOT NULL REFERENCES equipment(equipment_id),
+    production_log_id BIGINT REFERENCES production_log(log_id),     -- 어떤 생산실적 건의 제품인지 (선택)
+    product_type      VARCHAR(30) NOT NULL,
+    ts                TIMESTAMPTZ NOT NULL DEFAULT now(),           -- 촬영 시각
+    source            VARCHAR(200),                                 -- 이미지 출처 (예: mvtec_ad/metal_nut/test/scratch/003.png)
+    status            VARCHAR(10) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'done', 'error')),
+    anomaly_score     DOUBLE PRECISION,                             -- PatchCore 이미지 점수 (YOLO는 최고 신뢰도)
+    threshold         DOUBLE PRECISION,                             -- 판정에 쓴 기준 (모델 파일에 저장된 값)
+    is_defect         BOOLEAN,
+    defect_class      VARCHAR(50),                                  -- YOLO 최고 신뢰도 클래스, PatchCore는 'anomaly'
+    detections        JSONB,                                        -- [{"class", "confidence", "box": [x1,y1,x2,y2]}] 원본 픽셀 좌표
+    model_version     VARCHAR(100),
+    error             TEXT,
+    processed_at      TIMESTAMPTZ,
+    quality_event_id  BIGINT REFERENCES quality_event(event_id),    -- 불량 판정 시 워커가 만든 품질 이벤트
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_inspection_equipment_ts
+    ON inspection (equipment_id, ts DESC);
+-- 워커가 대기 건만 빠르게 집도록
+CREATE INDEX IF NOT EXISTS idx_inspection_pending
+    ON inspection (inspection_id) WHERE status = 'pending';
+
+-- 원본 이미지 (결과 테이블을 가볍게 유지하려고 분리). 쿠버네티스에서 API·워커가 볼륨을 공유하지 않아도 되도록 DB에 둔다
+CREATE TABLE IF NOT EXISTS inspection_image (
+    inspection_id BIGINT PRIMARY KEY REFERENCES inspection(inspection_id) ON DELETE CASCADE,
+    content_type  VARCHAR(30) NOT NULL,
+    data          BYTEA NOT NULL
+);

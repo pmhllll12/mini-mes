@@ -349,6 +349,138 @@
           "refId": "A"
         }
       ]
+    },
+    {
+      "id": 14,
+      "title": "비전검사 판정 건수 (5분, 제품·결과별)",
+      "description": "vision-worker가 5분 동안 판정한 검사 건수 (ok=정상, defect=불량, error=이미지 손상). 이미지는 공개 데이터셋(MVTec AD·NEU-DET) test 분할을 설비에 가상 배정한 것.",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "mini-mes-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 56 },
+      "fieldConfig": {
+        "defaults": { "unit": "short", "min": 0, "decimals": 0 },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "mini-mes-prometheus" },
+          "expr": "round(sum by (product_type, result) (increase(mes_vision_inspections_total[5m])))",
+          "legendFormat": "{{product_type}} {{result}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "title": "비전검사 불량 판정률 (최근 1시간)",
+      "description": "불량 판정 / (정상 + 불량) 판정. error는 제외. steel_surface(NEU-DET)는 모든 이미지에 불량이 있는 데이터셋이라 100% 근처가 정상 동작.",
+      "type": "bargauge",
+      "datasource": { "type": "prometheus", "uid": "mini-mes-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 56 },
+      "fieldConfig": {
+        "defaults": { "unit": "percentunit", "min": 0, "max": 1, "decimals": 1 },
+        "overrides": []
+      },
+      "options": {
+        "displayMode": "gradient",
+        "orientation": "horizontal",
+        "reduceOptions": { "calcs": ["lastNotNull"] }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "mini-mes-prometheus" },
+          "expr": "sum by (product_type) (increase(mes_vision_inspections_total{result=\"defect\"}[1h])) / sum by (product_type) (increase(mes_vision_inspections_total{result=~\"ok|defect\"}[1h]))",
+          "legendFormat": "{{product_type}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "title": "검사 점수 / 판정 기준 (5분 평균)",
+      "description": "제품별 평균 검사 점수를 판정 기준(threshold)으로 나눈 값. 1 이상이면 불량 판정 (점선). PatchCore는 이상 점수, YOLO는 최고 검출 신뢰도라 제품마다 원래 척도가 달라 비율로 표시.",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "mini-mes-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 64 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "decimals": 2,
+          "custom": { "thresholdsStyle": { "mode": "dashed" } },
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "mini-mes-prometheus" },
+          "expr": "(sum by (product_type) (rate(mes_vision_score_sum[5m])) / sum by (product_type) (rate(mes_vision_score_count[5m]))) / on (product_type) max by (product_type) (mes_vision_threshold)",
+          "legendFormat": "{{product_type}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "title": "검사 추론 시간 p95 (5분)",
+      "description": "검사 1건의 디코딩 + ONNX Runtime CPU 추론 시간 95백분위.",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "mini-mes-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 64 },
+      "fieldConfig": {
+        "defaults": { "unit": "s", "min": 0 },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "mini-mes-prometheus" },
+          "expr": "histogram_quantile(0.95, sum by (le, product_type) (rate(mes_vision_inference_seconds_bucket[5m])))",
+          "legendFormat": "{{product_type}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "title": "비전검사 대기 건수·모델 상태",
+      "description": "판정 대기(pending) 건수와 제품별 모델 로드 상태. 모델이 없거나 로드에 실패한 제품의 검사는 pending으로 남는다.",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "mini-mes-prometheus" },
+      "gridPos": { "h": 6, "w": 24, "x": 0, "y": 72 },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 10 }] }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byFrameRefID", "options": "B" },
+            "properties": [
+              { "id": "mappings", "value": [{ "type": "value", "options": { "0": { "text": "로드 실패", "color": "red" }, "1": { "text": "모델 로드됨", "color": "green" } } }] },
+              { "id": "thresholds", "value": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] } }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "colorMode": "background",
+        "reduceOptions": { "calcs": ["lastNotNull"] }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "mini-mes-prometheus" },
+          "expr": "max by (product_type) (mes_vision_pending)",
+          "legendFormat": "{{product_type}} 대기",
+          "refId": "A"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "mini-mes-prometheus" },
+          "expr": "max by (product_type) (mes_vision_model_loaded)",
+          "legendFormat": "{{product_type}} 모델",
+          "refId": "B"
+        }
+      ]
     }
   ]
 }

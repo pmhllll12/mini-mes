@@ -1,5 +1,6 @@
 import csv
 import io
+import json
 import logging
 import os
 import time
@@ -8,7 +9,7 @@ from pathlib import Path
 from datetime import date, datetime, timedelta, timezone
 from typing import List, Optional
 
-from fastapi import FastAPI, Depends, HTTPException, Query, Request, Response
+from fastapi import FastAPI, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
@@ -22,6 +23,7 @@ from oee import calculate_oee
 from quality import calculate_defect_summary
 from anomaly import DRIFT_ALARM_CSV_COLUMNS, list_drift_alarms, summarize_anomalies
 import machining_quality_query as mqq
+import inspection as insp
 from report import REPORT_COLUMNS, build_daily_report, load_daily_reports, save_daily_report, yesterday_kst
 from nlq_providers import ClaudeProvider, GeminiProvider, NLQProviderError, OpenAICompatProvider, user_message
 from nlq_quota import DailyQuota
@@ -284,6 +286,85 @@ def get_drift_alarms(
     )
 
 
+# ---------- 비전 검사 (판정은 vision-worker) ----------
+
+@app.post("/inspections", response_model=schemas.InspectionOut, status_code=202)
+def create_inspection(
+    equipment_id: str = Form(...),
+    product_type: str = Form(..., description="모델 종류: metal_nut, screw(이상탐지) / steel_surface(불량 유형 탐지)"),
+    file: UploadFile = File(..., description="검사 이미지 (png, jpeg, bmp, 기본 최대 5MB)"),
+    production_log_id: Optional[int] = Form(None),
+    ts: Optional[datetime] = Form(None, description="촬영 시각 (시간대 포함 ISO 8601, 생략 시 지금)"),
+    source: Optional[str] = Form(None, description="이미지 출처 (공개 데이터셋 원본 경로 등)"),
+    db: Session = Depends(get_db),
+):
+    """검사 이미지를 접수한다 (202). 판정은 vision-worker가 비동기로 하며, GET /inspections/{id}로 결과 확인.
+    불량으로 판정되면 워커가 품질 이벤트를 만들고 quality_event_id에 연결한다."""
+    data = file.file.read(insp.MAX_IMAGE_BYTES + 1)
+    try:
+        return insp.create_inspection(db, equipment_id=equipment_id, product_type=product_type, data=data,
+                                      production_log_id=production_log_id, ts=ts, source=source)
+    except insp.InspectionInputError as e:
+        raise HTTPException(status_code=e.status_code, detail=str(e))
+
+
+@app.get("/inspections", response_model=List[schemas.InspectionOut])
+def get_inspections(
+    equipment_ids: Optional[List[str]] = Query(
+        None, description="비워두면 등록된 모든 설비를 대상으로 함 (?equipment_ids=EQ-001&equipment_ids=EQ-002)"
+    ),
+    hours: int = Query(24, ge=1, le=24 * 31),
+    status: Optional[str] = Query(None, pattern="^(pending|done|error)$"),
+    is_defect: Optional[bool] = None,
+    product_type: Optional[str] = None,
+    limit: int = Query(100, ge=1, le=insp.MAX_LIST, description="json만 적용 (csv는 기간 전체)"),
+    format: str = Query("json", pattern="^(json|csv)$", description="csv면 바로 내려받기"),
+    db: Session = Depends(get_db),
+):
+    """최근 N시간(촬영 시각 기준) 검사 목록, 최신순"""
+    end = datetime.now(timezone.utc)
+    start = end - timedelta(hours=hours)
+    targets = _resolve_equipment_ids(db, equipment_ids)
+    if not targets:
+        raise HTTPException(status_code=404, detail="no equipment registered")
+    rows = insp.list_inspections(db, targets, start, end, status=status, is_defect=is_defect,
+                                 product_type=product_type, limit=limit if format == "json" else None)
+    if format == "json":
+        return rows
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(insp.INSPECTION_CSV_COLUMNS)
+    for r in rows:
+        writer.writerow([
+            v.isoformat() if isinstance(v, datetime) else ("" if v is None else v)
+            for v in (getattr(r, c) for c in insp.INSPECTION_CSV_COLUMNS)
+        ])
+    buffer.seek(0)
+    return StreamingResponse(
+        buffer,
+        media_type="text/csv",
+        headers={"Content-Disposition": f"attachment; filename=inspections_{start.date()}_{end.date()}.csv"},
+    )
+
+
+@app.get("/inspections/{inspection_id}", response_model=schemas.InspectionOut)
+def get_inspection(inspection_id: int, db: Session = Depends(get_db)):
+    row = db.get(models.Inspection, inspection_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="inspection not found")
+    return row
+
+
+@app.get("/inspections/{inspection_id}/image")
+def get_inspection_image(inspection_id: int, db: Session = Depends(get_db)):
+    found = insp.get_image(db, inspection_id)
+    if not found:
+        raise HTTPException(status_code=404, detail="inspection image not found")
+    content_type, data = found
+    return Response(content=data, media_type=content_type)
+
+
 # ---------- 정밀가공 품질 (KAMP 데이터셋, 설비 테이블과 별도 도메인) ----------
 
 @app.get("/machining-quality", response_model=schemas.MachiningQualityListOut)
@@ -435,6 +516,17 @@ def root():
 @app.get("/chat", response_class=HTMLResponse, include_in_schema=False)
 def chat_page():
     return CHAT_HTML
+
+
+# 비전검사 화면 - 이미지 업로드(POST /inspections) → 판정 폴링 → 원본 위에 박스 표시, 최근 검사 목록.
+# 제품 종류는 API가 받는 값(INSPECTION_PRODUCT_TYPES)을 그대로 넣는다
+INSPECT_HTML = (Path(__file__).parent / "static" / "inspect.html").read_text(encoding="utf-8").replace(
+    "__GRAFANA_URL__", os.getenv("GRAFANA_PUBLIC_URL", "").strip() or "http://localhost:3000")
+
+
+@app.get("/inspect", response_class=HTMLResponse, include_in_schema=False)
+def inspect_page():
+    return INSPECT_HTML.replace("__PRODUCT_TYPES__", json.dumps(insp.product_types()))
 
 
 # ---------- 일일 리포트 (예약 리포트) ----------

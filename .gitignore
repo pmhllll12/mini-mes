@@ -19,3 +19,12 @@ evaluate/results/*
 !evaluate/results/.gitkeep
 data/raw/*
 !data/raw/.gitkeep
+
+# 비전 학습 (로컬 가상환경·산출물)
+.venv*/
+vision/runs/
+vision/data/
+vision/models/
+vision/export/
+mlruns/
+.pgdata/
