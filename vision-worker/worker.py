@@ -27,7 +27,7 @@ log = logging.getLogger("vision-worker")
 
 INSPECTED = Counter("mes_vision_inspections_total", "판정한 검사 건수", ["product_type", "result"])  # ok/defect/error
 INFER_SEC = Histogram("mes_vision_inference_seconds", "검사 1건 추론 시간(초, 디코딩 포함)", ["product_type"],
-                      buckets=(0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30))
+                      buckets=(0.05, 0.1, 0.25, 0.3, 0.4, 0.5, 1, 2, 5, 10, 30))
 SCORE = Histogram("mes_vision_score", "검사 점수 분포 (PatchCore 이상 점수 / YOLO 최고 신뢰도)", ["product_type"],
                   buckets=(0.05, 0.1, 0.25, 0.5, 0.75, 1, 2, 5, 10, 20, 30, 40, 50, 75, 100))
 THRESHOLD = Gauge("mes_vision_threshold", "모델의 불량 판정 기준", ["product_type"])
