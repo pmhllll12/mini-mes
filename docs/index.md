@@ -10,6 +10,7 @@ Docker Compose → K3s/Helm → Terraform → CI/CD 순으로 인프라를 단�
 - 소스 코드: [github.com/pmhllll12/mini-mes](https://github.com/pmhllll12/mini-mes)
 - 실행 방법·API 상세: [README](https://github.com/pmhllll12/mini-mes#readme)
 - 이상탐지 설계와 성능 평가: [이상탐지]({{ '/anomaly-detection/' | relative_url }})
+- 비전검사(PatchCore·YOLO) 학습·평가·서비스: [비전검사]({{ '/vision/' | relative_url }})
 - 자연어 질의 설계와 평가: [자연어 질의]({{ '/nlq/' | relative_url }})
 - 배포 구성·보안 설계·CI/CD·검증 기록: [인프라]({{ '/infra/' | relative_url }})
 
@@ -74,6 +75,7 @@ Docker Compose → K3s/Helm → Terraform → CI/CD 순으로 인프라를 단�
 | 내보내기 | `/export/production-logs` — 조건(기간·설비)을 넘기면 바로 CSV |
 | 자연어 질의 | `POST /query` — LLM(Claude·Gemini)이 읽기 전용 도구 8개를 골라 호출하고 답변과 근거(도구·인자·결과)를 반환. Gemini 13/13 통과(평가 세트 기준). 10-13에 추가한 정밀가공 도구 2개는 평가 세트에 아직 없고, Gemini·로컬 qwen3:8b로 질문 3~4개씩 직접 확인 (10-13) |
 | 실제 공개 데이터 | KAMP "정밀가공 품질보증 AI 데이터셋"(CNC 가공 1,085건, 2022-08-23~25): 멱등 적재·현재 시각 기준 재생, `/machining-quality`(목록·CSV, 공개 서버에서는 잠금)·`/summary`(불합격률·센서 비교), 자연어 질의 도구 2개, 불합격률 Grafana 패널, 지도 학습 배치 예측(앞 2일 학습 → 마지막 날 예측, `/summary`에 예측 vs 실제). 원본 파일은 저장소에 두지 않음 |
+| 비전검사 | 공개 데이터셋(MVTec AD·NEU-DET)으로 PatchCore 이상탐지·YOLO11n 불량 유형 탐지를 학습하고 ONNX CPU 워커가 판정, 불량이면 품질 이벤트 자동 생성. `/inspections` API·`/inspect` 화면. test 결과 metal_nut F1 0.968, screw F1 0.926, 강판 mAP50 0.747 (설비 연결은 가상, 서버 배포 전) |
 | 이상탐지 | 설비별 Isolation Forest 워커(별도 컨테이너), 정상 데이터만 학습, 모델은 볼륨에 저장 |
 | 모니터링 | API·워커 `/metrics` → Prometheus → Grafana 대시보드 (프로비저닝 파일로 자동 구성) |
 | CI | GitHub Actions: ruff, API 테스트(Postgres 서비스 컨테이너), 워커 단위 테스트, API·워커 이미지 빌드 |
@@ -109,3 +111,5 @@ Docker Compose → K3s/Helm → Terraform → CI/CD 순으로 인프라를 단�
 | 6주 | 자연어 질의 API (Claude·Gemini function calling) — Gemini 13/13 통과, Claude 미평가 | ✅ |
 | 7주 | Terraform(Oracle Cloud), GHCR 멀티아키텍처 이미지, 서버 배포, 문서화·데모 영상 | ✅ |
 | 추가 (10-13) | 실제 공개 데이터(KAMP 정밀가공 품질) 연동 — 적재·API·자연어 질의·대시보드·Helm 적재 Job | 완료 (10-13 서버 배포) |
+| 8~10주 | 비전검사 — PatchCore·YOLO 학습, ONNX CPU 워커, 검사 API·화면, 품질 이벤트 연결, Helm·CI | 진행 중 (서버 배포 전) |
+| 11~13주 | RAG + 원인분석 에이전트 + MLOps | 예정 |

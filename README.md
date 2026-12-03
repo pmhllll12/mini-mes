@@ -6,6 +6,7 @@ Docker Compose → K3s/Helm → Terraform → CI/CD 순으로 인프라를 단�
 > **현재 상태:** 7주 로드맵 완료 (핵심 API + 설비 시뮬레이터, 불량 이력 연결, Prometheus/Grafana 모니터링·Discord 알림, GitHub Actions CI, Helm 차트 + k3d 로컬 검증, 이상탐지 워커 + 가상 데이터 기준 성능 평가, 자연어 질의 API — Gemini 13/13 통과, Claude 미평가, 예약 리포트).
 > **실제 공개 데이터 연동 (2026-10-13):** 설비 시뮬레이터와 별도로 KAMP "정밀가공 품질보증 AI 데이터셋"(CNC 가공 1,085건, 합격/불합격 판정)을 적재해 조회 API·자연어 질의·Grafana에서 다룹니다 (아래 "사용 데이터").
 > **배포 상태:** **https://mes.pmhllll12.cloud** 에서 운영 중입니다 (2026-10-02~). Oracle Cloud 상시 무료 ARM VM(오사카, Terraform으로 생성) 위 K3s에 Helm 차트로 배포했고, 포트를 열지 않고 Cloudflare Tunnel로 공개합니다. VM 재고를 기다리는 동안에는 같은 구성을 개인 PC k3d에서 임시로 공개했습니다.
+> **비전검사 (2026-12-02~, 8~10주차):** 공개 데이터셋(MVTec AD·NEU-DET)으로 PatchCore 이상탐지와 YOLO 불량 유형 탐지를 학습하고, ONNX로 변환해 CPU 워커가 검사 이미지를 판정합니다. 불량이면 품질 이벤트를 자동으로 만듭니다 (아래 "비전검사"). 로컬 compose에서 동작하며 서버에는 아직 배포하지 않았습니다.
 > **시연 영상 (1분 42초):** https://youtu.be/lURO3deVYwU — 자연어 질의 채팅(근거 표시)·Grafana 대시보드·API 문서를 실제 서버에서 녹화 (2026-10-02, `tools/demo-video/`로 자동 녹화)
 
 프로젝트 소개 페이지(GitHub Pages, Jekyll): https://pmhllll12.github.io/mini-mes/ — 소스는 `docs/` (로컬 미리보기: `cd docs && jekyll serve --port 4002` → http://localhost:4002/mini-mes/)
@@ -52,6 +53,9 @@ Docker Compose → K3s/Helm → Terraform → CI/CD 순으로 인프라를 단�
 | GET | `/export/production-logs?equipment_ids=&start=&end=` | 생산실적 CSV 다운로드 |
 | GET | `/machining-quality?start=&end=&pass_or_fail=&include_serial_conflict=&include_constant=&limit=&format=json\|csv` | 정밀가공 품질(KAMP) 가공 건 목록, `format=csv`면 바로 내려받기. 상수 열 13개는 기본 제외. 공개 서버에서는 basic-auth (원본 재배포 방지) |
 | GET | `/machining-quality/summary?start=&end=&bucket=hour\|day&include_serial_conflict=` | 정밀가공 불합격률(전체·KST 시/일별), 합격·불합격 그룹 간 차이가 큰 센서(효과크기 순), 배치 예측이 있으면 `prediction`(예측 vs 실제 판정, 학습 기간 이후·도착한 행만) |
+| POST | `/inspections` | 검사 이미지 등록 (multipart: `equipment_id`, `product_type`, `file`, 선택 `production_log_id`) → `pending`으로 저장하고 202. 판정은 vision-worker가 함 |
+| GET | `/inspections?equipment_ids=&hours=&status=&is_defect=&product_type=&format=json\|csv` | 검사 결과 목록 (점수·threshold·불량 여부·클래스·검출 박스·연결된 품질 이벤트), `/inspections/{id}`, `/inspections/{id}/image` |
+| GET | `/inspect` | 비전검사 화면: 이미지 업로드 → 판정 결과와 검출 박스 표시, 최근 24시간 검사 목록 |
 | POST | `/query` | 자연어 질의 — LLM이 읽기 전용 도구를 호출해 답변 + 근거(호출한 도구·인자·결과) 반환 (API 키 필요) |
 
 ## 설비 status 규칙
@@ -242,6 +246,47 @@ docker compose logs -f anomaly-worker
 docker compose run --rm anomaly-worker python machining_predict.py [--train-until 2022-08-25] [--dry-run]   # 적재 후 1회
 ```
 
+## 비전검사
+
+> **이 결과는 공개 데이터셋(MVTec AD, NEU-DET)의 평가 분할 기준이며 실제 생산 라인 성능이 아니다.** 검사 이미지와 설비(EQ-001~003)의 연결은 시뮬레이터가 배정한 가상 연결입니다.
+
+학습은 로컬 GPU에서 PyTorch로 하고, 서비스는 ONNX로 변환한 모델을 `vision-worker` 컨테이너가 **CPU에서 PyTorch 없이** 실행합니다. 데이터 분할·학습 규칙·학습과 서비스의 일관성 확인·전체 결과는 **[비전검사 상세 문서](docs/vision.md)**([GitHub Pages](https://pmhllll12.github.io/mini-mes/vision/))에 정리했습니다.
+
+- `POST /inspections`로 이미지를 받으면 API는 `pending`으로 저장만 하고, 워커가 대기 건을 하나씩(`FOR UPDATE SKIP LOCKED`) 판정합니다. 결과 기록과 불량일 때의 `quality_event` 생성은 한 트랜잭션입니다.
+- 모델이 없는 제품 종류는 `pending`으로 남기고, 모델 파일이 바뀌면 재시작 없이 다시 읽습니다. 깨진 이미지는 `error`로 남기고 다음 건으로 넘어갑니다.
+- 기존 이상탐지와 같은 원칙: PatchCore는 정상 이미지만 학습하고, threshold는 val 분할에서 정하며 test는 한 번만 평가합니다.
+
+| 제품 | 데이터 | 모델 | test 결과 |
+|---|---|---|---|
+| `metal_nut` | MVTec AD | PatchCore (wide_resnet50_2) | image AUROC 0.998, P 0.939 / R 1.000 / F1 0.968 |
+| `screw` | MVTec AD | PatchCore (wide_resnet50_2) | image AUROC 0.954, P 0.903 / R 0.949 / F1 0.926 |
+| `steel_surface` | NEU-DET (6종) | YOLO11n | mAP50 0.747, mAP50-95 0.439 (crazing AP50 0.385로 가장 약함) |
+
+CPU 추론 시간(로컬 i7-8700, 디코딩 포함 평균)은 metal_nut 0.31초, screw 0.43초, steel_surface 0.05초이고, 모델 3개를 올린 워커는 메모리를 약 2GiB 씁니다.
+
+```bash
+# 학습 환경 (Windows + CUDA, 설치 순서는 vision/requirements.txt 주석)
+.venv-vision/Scripts/python.exe vision/check_env.py
+# 데이터 분할 (원본은 data/raw/mvtec_ad, data/raw/neu_det - 커밋하지 않음)
+.venv-vision/Scripts/python.exe vision/prepare_mvtec.py
+.venv-vision/Scripts/python.exe vision/prepare_neu.py
+# 학습 (지표는 MLflow mlruns/에 기록)
+.venv-vision/Scripts/python.exe vision/train_anomaly.py --category metal_nut
+.venv-vision/Scripts/python.exe vision/train_anomaly.py --category screw
+.venv-vision/Scripts/python.exe vision/train_yolo.py
+# ONNX 변환 → vision/export/<product_type>/ (PyTorch와 출력 비교, 오차가 크면 실패)
+.venv-vision/Scripts/python.exe vision/export_onnx.py patchcore vision/models/metal_nut_wide_resnet50_2
+.venv-vision/Scripts/python.exe vision/export_onnx.py patchcore vision/models/screw_wide_resnet50_2
+.venv-vision/Scripts/python.exe vision/export_onnx.py yolo vision/models/neu_yolo11n_e100_640
+# 시뮬레이터용 검사 이미지 풀 (test 분할만)
+.venv-vision/Scripts/python.exe vision/make_inspection_pool.py
+
+# 서비스: vision-worker가 vision/export를 읽고, 시뮬레이터가 이미지 풀에서 검사 이미지를 보냄
+docker compose up -d --build vision-worker
+docker compose --profile sim up -d simulator
+# 화면: http://localhost:8001/inspect
+```
+
 ## 자연어 질의 (LLM function calling)
 
 `POST /query`에 질문을 보내면 LLM이 **읽기 전용 도구**를 골라 호출하고, 그 결과로 답합니다. LLM은 SQL을 만들지 않습니다.
@@ -293,6 +338,9 @@ curl -X POST http://localhost:8001/query -H 'Content-Type: application/json' \
                                               └──────────→ [Prometheus] ←─────────┘
                                                                  ↓
                                                              [Grafana]
+
+[시뮬레이터·/inspect] → POST /inspections → [PostgreSQL] ←── 대기 건 판정·품질 이벤트 생성 ── [vision-worker (ONNX CPU)]
+                                                                         /metrics(:9101) → [Prometheus]
 ```
 
 자연어 질의(`POST /query`)는 FastAPI 안에서 LLM이 읽기 전용 도구를 호출해 같은 DB를 조회합니다 (위 "자연어 질의" 절).
@@ -311,9 +359,12 @@ curl -X POST http://localhost:8001/query -H 'Content-Type: application/json' \
   - `mes_anomaly_threshold`, `mes_anomaly_model_loaded` — 설비별 모델 threshold, 모델 로드 여부(1/0)
   - `mes_anomaly_scored_total`, `mes_anomaly_detected_total` — 판정 건수, 이상 판정 건수 (Counter라 워커 재시작 시 0부터 다시 셈. 누적 건수는 `/anomalies` API 기준)
   - 열화 경보: `mes_drift_score`(최근 열화 점수), `mes_drift_threshold`, `mes_drift_model_loaded`, `mes_drift_alarm`(1=경보 중), `mes_drift_detected_total`, `mes_drift_alarm_raised_total`(정상→경보 전환 횟수)
+- vision-worker `:9101/metrics` 노출 메트릭 (제품 종류별)
+  - `mes_vision_inspections_total{result=ok|defect|error}`, `mes_vision_inference_seconds`(디코딩 포함 추론 시간), `mes_vision_score`(점수 분포), `mes_vision_threshold`, `mes_vision_model_loaded`, `mes_vision_pending`(판정 대기 건수)
 - Prometheus: http://localhost:9090 (설정: `monitoring/prometheus/prometheus.yml`, 10초 간격으로 API `/metrics` 스크레이프)
 - Grafana: http://localhost:3000 (admin/admin, 로컬 전용 기본 계정) — "mini-mes 개요" 대시보드가 자동으로 로드됨
   - 이상탐지 패널: "이상 점수 추이"(설비별 점수 + 점선 threshold), "이상 탐지 횟수 (최근 1시간)", "열화 점수 추이", "열화 경보 상태"(경보 여부 + 최근 1시간 경보 횟수)
+  - 비전검사 패널: "비전검사 판정 건수", "비전검사 불량 판정률", "검사 점수 / 판정 기준", "검사 추론 시간 p95", "비전검사 대기 건수·모델 상태" (메트릭 수집까지 확인, 브라우저 렌더링은 미확인)
   - 자연어 질의 패널: "자연어 질의 요청 (최근 1시간, 제공자·결과별)", "자연어 질의 도구 호출 (최근 1시간)"
   - 상단 링크: "자연어 질의 채팅", "API 문서" (원본은 compose 주소 `http://localhost:8001/`, 차트에서 외부 공개를 켜면 `https://<host>/`로 바꿔 넣음)
   - 프로비저닝 파일: `monitoring/grafana/provisioning/`(datasource·dashboard·alerting 등록), `monitoring/grafana/dashboards/mini-mes.json`(대시보드 정의)
@@ -346,8 +397,9 @@ curl -X POST http://localhost:8001/query -H 'Content-Type: application/json' \
 
 - `test`: 의존성 설치 → 코드 문법 검사(ruff) → API 테스트(pytest). 테스트는 Postgres 서비스 컨테이너에 `db/schema.sql`을 적용한 뒤 그 위에서 동작합니다.
 - `anomaly-worker-test`: ruff(`anomaly-worker`, `evaluate`) → 워커 단위 테스트(특징 추출, 점수·threshold 계산, 모델 저장/로드, 모델 없음 처리) → 평가 지표(precision/recall/F1) 단위 테스트. DB 없이 실행됩니다.
-- `chart`: 차트 복사본(`files/schema.sql`, `files/grafana-dashboard.json`)이 원본과 같은지 diff로 검사 → `helm lint` → `helm template`(모니터링·워커 켬/끔 두 가지).
-- `docker-build`: 위 세 작업이 통과하면 API 이미지와 anomaly-worker 이미지를 빌드합니다.
+- `vision-worker-test`: ruff → vision-worker 테스트(전처리·후처리, 판정 기록·품질 이벤트 연결·오류 처리·모델 없는 종류 보류, 메트릭). ONNX 모델 없이 가짜 판정기로 돌고, 판정 흐름 테스트를 위해 Postgres 서비스 컨테이너를 씁니다.
+- `chart`: 차트 복사본(`files/schema.sql`, `files/grafana-dashboard.json`)이 원본과 같은지 diff로 검사 → `helm lint` → `helm template`(모니터링·워커 켬/끔, 비전 워커 켬).
+- `docker-build`: 위 작업들이 통과하면 API·anomaly-worker·vision-worker 이미지를 빌드합니다.
 
 로컬에서 테스트를 돌리려면 Postgres가 필요합니다 (예: `docker compose up -d db`로 이미 띄워둔 DB를 사용해도 됩니다).
 각 테스트가 넣은 행(생산실적·품질 이벤트·이상 판정, 워커가 테스트용 생산실적을 판정한 결과 포함)은 `api/tests/conftest.py`의 fixture가 테스트 종료 시 지우고, 바뀐 설비 status도 되돌리므로 개발용 DB에 테스트 데이터가 남지 않습니다. 디버깅용으로 남기려면 `KEEP_TEST_DATA=1 pytest`로 실행합니다.
@@ -368,11 +420,19 @@ ruff check anomaly-worker evaluate
 (cd evaluate && pytest -v)
 ```
 
+vision-worker 테스트는 판정 흐름 테스트만 Postgres가 필요합니다(`DATABASE_URL`이 없으면 건너뜀). 실행 중인 compose DB에 돌리면 떠 있는 vision-worker가 테스트용 검사를 먼저 가져갈 수 있으니, 별도 DB를 씁니다.
+
+```bash
+pip install -r vision-worker/requirements-dev.txt
+ruff check vision-worker
+(cd vision-worker && DATABASE_URL=postgresql://... pytest -v)
+```
+
 `oee.py`의 가동률 계산은 `run_time`이 `planned_time`을 넘어도 1.0을 넘지 않도록 상한을 두는데, `api/tests/test_oee_unit.py`에서 이 상한이 실제로 지켜지는지 단위 테스트로 검증합니다.
 
 ## K3s/Helm (로컬 검증)
 
-`charts/mini-mes/`에 api·db·이상탐지 워커·Prometheus·Grafana를 옮기는 Helm 차트가 있습니다. 이 절은 k3d(또는 minikube) 로컬 검증 절차이고, 서버 배포는 아래 [Oracle Cloud K3s 배포](#oracle-cloud-k3s-배포-terraform-운영-중)를 참고하세요.
+`charts/mini-mes/`에 api·db·이상탐지 워커·비전검사 워커·Prometheus·Grafana를 옮기는 Helm 차트가 있습니다. 이 절은 k3d(또는 minikube) 로컬 검증 절차이고, 서버 배포는 아래 [Oracle Cloud K3s 배포](#oracle-cloud-k3s-배포-terraform-운영-중)를 참고하세요.
 
 - DB 접속 정보(`POSTGRES_USER`/`PASSWORD`/`DB`, `DATABASE_URL`)는 Secret(`templates/secret.yaml`)로 관리
 - DB 저장소는 PersistentVolumeClaim(`templates/db-pvc.yaml`, 기본 1Gi) — Pod를 지워도 데이터가 유지되는 것까지 확인함
@@ -381,6 +441,10 @@ ruff check anomaly-worker evaluate
   - 모델은 PVC(`<release>-anomaly-models`, 기본 100Mi)의 `/models`에 저장 — 파드를 지워도 모델이 유지되는 것까지 확인함
   - 판정 중복을 막기 위해 replicas 1, PVC가 ReadWriteOnce라 `Recreate` 전략
   - 워커는 DB 연결 실패·모델 없음에도 죽지 않으므로 probe는 메트릭 포트(9100) TCP 확인. `<release>-anomaly-worker` Service로 `/metrics` 노출
+- vision-worker(`templates/vision-worker-*.yaml`, `visionWorker.enabled`, **기본 꺼짐**)
+  - 모델(합계 약 550MB)은 이미지에 넣지 않고 PVC(`<release>-vision-models`, 기본 1Gi)에 `kubectl cp`로 올립니다. 워커가 파일 변경을 감지해 재시작 없이 읽습니다.
+  - anomaly-worker와 같이 replicas 1·`Recreate`, 메트릭 포트(9101) TCP probe, `<release>-vision-worker` Service. 메모리 제한은 `visionWorker.resources`로 (모델 3개 기준 약 2GiB 사용)
+  - k3d 설치·`kubectl cp` 동작은 아직 확인하지 않았습니다 (lint·template만 확인)
 - 모니터링(`templates/prometheus.yaml`, `templates/grafana.yaml`, `values.yaml`의 `monitoring.enabled`로 켜고 끔)
   - Prometheus가 api·워커 Service를 스크레이프 (워커를 끄면 대상에서도 빠짐). 저장소는 PVC(`<release>-prometheus-data`, 기본 1Gi, `Recreate` 전략)라 파드를 다시 만들어도 메트릭·열화 경보 이력이 유지됩니다. `monitoring.prometheus.persistence.enabled=false`면 emptyDir(파드 삭제 시 이력 소실).
   - Grafana는 docker compose와 같은 datasource(uid `mini-mes-prometheus`)·대시보드를 프로비저닝. 관리자 계정은 Secret(`<release>-grafana`)이며 기본값 admin/admin은 로컬 검증용입니다 (`--set monitoring.grafana.adminPassword=...`).
@@ -426,6 +490,17 @@ helm uninstall mini-mes
 k3d cluster delete mini-mes
 ```
 
+비전검사 워커를 함께 확인하려면 (선택):
+
+```bash
+docker build -t mini-mes-vision-worker:latest ./vision-worker
+k3d image import mini-mes-vision-worker:latest -c mini-mes
+helm upgrade mini-mes charts/mini-mes --set visionWorker.enabled=true
+POD=$(kubectl get pod -l app.kubernetes.io/component=vision-worker -o name | cut -d/ -f2)
+for t in metal_nut screw steel_surface; do kubectl cp vision/export/$t $POD:/models/$t; done
+kubectl logs deploy/mini-mes-vision-worker -f   # 모델 로드 로그 확인
+```
+
 minikube를 쓴다면 2)의 `k3d image import` 대신 `minikube image load mini-mes-api:latest mini-mes-anomaly-worker:latest`를 사용하면 됩니다.
 
 **확인된 동작:** 차트 0.3.0까지는 api가 시작할 때 DB에 연결하는데 DB 파드가 아직 준비되지 않아 api 파드가 3회 재시작됐습니다. 0.3.1에서 `wait-for-db` initContainer를 추가한 뒤에는 initContainer가 `no response` 동안 기다렸다가 `accepting connections` 이후 api를 시작해 **RESTARTS 0**, api 로그의 DB 연결 오류 0건을 k3d에서 확인했습니다. anomaly-worker는 DB 연결 실패를 로그로 남기고 재시도하므로 원래부터 재시작 없이 정상화됩니다.
@@ -450,7 +525,7 @@ K3s 서버는 Oracle Cloud 상시 무료 ARM VM(A1.Flex, 오사카 `ap-osaka-1`)
   - `POST /query`: 공개하되 IP당 rateLimit(분당 약 3회) + 하루 8건 상한 + Gemini만 허용 — 무료 한도(하루 20회)를 방문자가 다 쓰지 않게
   - 잠금(basic-auth): 생산실적·품질 이벤트 등록, 리포트 재생성 등 그 밖의 요청과 `/metrics`
 - **Oracle Ubuntu 이미지의 iptables:** 기본 규칙이 22 외 INPUT과 모든 FORWARD를 REJECT해 파드 네트워크가 막히므로, cloud-init에서 REJECT 규칙만 지웁니다 (외부 방화벽은 보안 목록이 담당). 이 이미지는 규칙을 다시 불러올 때 기존 규칙을 비우지 않아(`IPTABLES_RESTORE_NOFLUSH=yes`) 파일 수정 + reload만으로는 남아 있던 것을 실제 서버에서 발견해, 실행 중 규칙도 `iptables -D`로 지우게 고쳤습니다.
-- **이미지:** VM이 ARM이라 CI가 main 푸시 때 `ghcr.io/pmhllll12/mini-mes-{api,anomaly-worker}`를 amd64/arm64로 빌드해 올립니다 (`sha-<커밋>`, `latest` 태그). 서버용 values는 `infra/k3s/values-oci.yaml`.
+- **이미지:** VM이 ARM이라 CI가 main 푸시 때 `ghcr.io/pmhllll12/mini-mes-{api,anomaly-worker,vision-worker}`를 amd64/arm64로 빌드해 올립니다 (`sha-<커밋>`, `latest` 태그). 서버용 values는 `infra/k3s/values-oci.yaml`.
 - **비용 안전장치:** 계정은 A1 재고를 잡기 위해 유료(Pay As You Go)로 전환했고(2026-10-02), 상시 무료 한도를 넘는 사양(2 OCPU / 12GB, 부트 볼륨 200GB 초과)은 변수 validation이 plan 단계에서 거부합니다. `budget.tf`가 월 예산과 이메일 알림(실제 지출이 예산의 1% 초과, 월말 예상 초과)을 만듭니다. 상시 무료만 쓰므로 지출은 0이어야 하고, 과금이 생기면 바로 알기 위함입니다 (알림일 뿐 지출을 막지는 않음). 수신 이메일은 `terraform.tfvars`의 `budget_alert_email`. 생성 단계에서 막는 건 `quota.tf`의 할당량 정책입니다: A1만 2 OCPU / 12GB, 블록·부트 볼륨 합계 200GB·백업 5개까지 허용하고 나머지 유료 VM·로드밸런서·DB와 쓰지 않는 유료 서비스(OKE·Functions·스토리지·관리형 DB·AI 등 64개)는 0이라, 콘솔에서 직접 만들어도 한도를 넘으면 거부됩니다 (데이터 전송량처럼 할당량 대상이 아닌 과금은 예산 알림으로만 잡힘).
 - **자격 증명:** OCI API 키는 `~/.oci/config`에서 읽고, `terraform.tfvars`·state·kubeconfig는 gitignore.
 
@@ -500,6 +575,7 @@ kubectl scale deploy/mini-mes-simulator --replicas=1
 ## 기술 스택
 
 - 현재: Python, FastAPI, SQLAlchemy, PostgreSQL 16, Docker Compose, Prometheus, Grafana, GitHub Actions(GHCR 멀티아키텍처 이미지), Helm/k3d(로컬 검증), scikit-learn(Isolation Forest), Claude·Gemini API(function calling), Terraform(OCI)
+- 비전: PyTorch(CUDA), anomalib(PatchCore), ultralytics(YOLO11), ONNX Runtime(CPU 추론), MLflow(실험 기록), OpenCV
 - 운영: Oracle Cloud(A1 ARM) K3s + Cloudflare Tunnel
 
 ## 로드맵
@@ -514,6 +590,8 @@ kubectl scale deploy/mini-mes-simulator --replicas=1
 | 6주 | 자연어 질의 API(`POST /query`, Claude·Gemini function calling, 읽기 전용 도구 4개(09-29에 열화 경보·일일 리포트 추가해 6개), 근거 반환), 평가 스크립트 — Gemini 13/13 통과(건수·수량 혼동은 도구 필드 이름 수정 후 2회 확인, 시간대 혼동은 KST 변환 후 1회 확인), Claude 미평가 | ✅ |
 | 추가 (10-13) | 실제 공개 데이터 연동: KAMP 정밀가공 품질보증 데이터셋 테이블·멱등 적재(재생 옵션), 조회 API·CSV, 자연어 질의 도구 2개, 불합격률 메트릭·Grafana 패널, Helm 훅 Job·재생 CronJob, 목록 API 잠금 | 완료 (10-13 서버 배포) |
 | 7주 | Terraform(Oracle Cloud: VCN·보안 목록·A1 VM + cloud-init K3s), CI에서 amd64/arm64 이미지를 GHCR에 푸시·Terraform 검사, 문서화·데모 영상 — 10-02 VM 생성·서버 배포(Cloudflare Tunnel 공개), [시연 영상](https://youtu.be/lURO3deVYwU) | ✅ |
+| 8~10주 | 비전검사: MVTec AD PatchCore 이상탐지(metal_nut·screw), NEU-DET YOLO11n 불량 유형 탐지, ONNX CPU 워커, `/inspections` API·`/inspect` 화면, 불량 시 품질 이벤트 자동 생성, 시뮬레이터 가상 연결, Grafana 패널, Helm·CI 연결 | 진행 중 (로컬 compose 동작, 서버 배포 전) |
+| 11~13주 | RAG(pgvector, 가상 작업표준서) + 원인분석 에이전트 + MLOps — 계획: [docs/vision-rca-plan.md](docs/vision-rca-plan.md) | 예정 |
 
 ## 알려진 한계
 
@@ -526,6 +604,7 @@ kubectl scale deploy/mini-mes-simulator --replicas=1
   - 설비별 모델이라 새 설비를 추가하거나 공정 조건이 바뀌면 재학습이 필요하고(자동 재학습 없음), 학습 데이터가 정상인지는 사람이 학습 구간을 지정해서 보장합니다.
   - 열화 경보는 열화가 끝난 뒤에도 평균 1.5구간 더 켜져 있습니다. 경보 시작/해제 이력은 `drift_alarm`에 남지만 판정 건별 열화 점수는 메트릭으로만 남습니다.
   - `anomaly_result`에 생산실적 ID가 없어 `(equipment_id, ts)`로 같은 로그인지 판단합니다.
+- 비전검사 (상세는 [비전검사 문서](docs/vision.md#알려진-한계)): 수치는 공개 데이터셋 평가 분할 기준이고 설비 연결은 가상입니다. NEU-DET에는 정상 이미지가 없어 강판 정상 오탐률은 평가하지 못했고, MVTec test 정상 이미지는 11~21장이라 오탐률 추정이 불안정합니다. 시뮬레이터는 test 분할 이미지를 반복해서 보내므로 서비스에서 쌓이는 판정은 새 평가가 아닙니다. 서버(ARM) 배포와 추론 시간 측정은 아직입니다.
 - 자연어 질의: 평가는 질문 13개(Gemini, 여러 날에 나눠 실행)뿐이고 Claude는 미평가입니다. 불량 수량(개)을 건수로 말하던 오류는 도구 필드 이름 수정 후 2회 확인 수준입니다 (단위 검사는 불량 집계 질문에만 적용). Helm 차트에서는 키를 담은 Secret(`<release>-llm`)을 직접 만들어야 `/query`가 동작합니다.
 - 서버는 노드 한 대(1 OCPU / 6GB)라 VM이 멈추면 서비스도 멈추고, PVC는 K3s 기본 local-path(노드 디스크)입니다. 백업과 자동 배포(pull 기반)는 아직 없습니다.
 
