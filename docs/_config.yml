@@ -14,6 +14,7 @@ plugins:
 header_pages:
   - index.md
   - anomaly-detection.md
+  - vision.md
   - nlq.md
   - infra.md
 
