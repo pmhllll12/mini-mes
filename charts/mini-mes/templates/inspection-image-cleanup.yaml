@@ -1,0 +1,55 @@
+{{- if .Values.inspectionImageCleanup.enabled }}
+# 검사 원본 이미지 정리: keepHours보다 오래된 검사의 inspection_image만 지운다 (inspection 행·판정 결과는 유지)
+# 지운 공간은 autovacuum 뒤 재사용된다 (DB 파일 크기는 줄지 않지만 더 커지지 않음)
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "mini-mes.fullname" . }}-inspection-image-cleanup
+  labels:
+    {{- include "mini-mes.labels" . | nindent 4 }}
+    app.kubernetes.io/component: inspection-image-cleanup
+spec:
+  schedule: {{ .Values.inspectionImageCleanup.schedule | quote }}
+  timeZone: {{ .Values.inspectionImageCleanup.timeZone | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 3
+      template:
+        metadata:
+          labels:
+            {{- include "mini-mes.selectorLabels" . | nindent 12 }}
+            app.kubernetes.io/component: inspection-image-cleanup
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: cleanup
+              image: {{ .Values.db.image }}
+              env:
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ include "mini-mes.fullname" . }}-db
+                      key: DATABASE_URL
+                - name: KEEP_HOURS
+                  value: {{ .Values.inspectionImageCleanup.keepHours | quote }}
+              # psql 변수(:'keep')는 -c 문자열에서는 치환되지 않아 표준입력으로 넘긴다
+              command:
+                - sh
+                - -c
+                - |
+                  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v keep="$KEEP_HOURS" <<'SQL'
+                  DELETE FROM inspection_image i USING inspection s
+                   WHERE s.inspection_id = i.inspection_id
+                     AND s.created_at < now() - make_interval(hours => :'keep'::int);
+                  SQL
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 16Mi
+                limits:
+                  memory: 64Mi
+{{- end }}

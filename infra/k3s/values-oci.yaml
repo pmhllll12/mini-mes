@@ -11,6 +11,21 @@ anomalyWorker:
     tag: latest
     pullPolicy: Always
 
+# 비전검사 워커 - 모델은 배포 후 PVC에 kubectl cp (차트 values.yaml visionWorker 주석, README "Helm" 절)
+# 서버는 1 OCPU/6GB. 모델 3개를 올린 워커가 약 2.2GiB(12-03 k3d, amd64) → 요청으로 자리를 확보하고, 상한으로 다른 파드를 지킨다
+# 노드에 2Gi 여유가 없으면 파드가 Pending으로 남을 뿐 기존 파드는 영향 없음
+visionWorker:
+  enabled: true
+  image:
+    repository: ghcr.io/pmhllll12/mini-mes-vision-worker
+    tag: latest
+    pullPolicy: Always
+  resources:
+    requests:
+      memory: 2Gi
+    limits:
+      memory: 3Gi
+
 # 자연어 질의 - 방문자용. 평가(13/13)를 통과한 gemini-2.5-flash. 무료 등급 하루 20회는 평가 실행과 공유
 # 질문 1건에 보통 2회(도구 1회 + 답변) 호출 → 방문자는 하루 8건으로 제한해 평가용 여유를 남긴다
 # provider·allowedProviders를 gemini로 고정 - 요청 본문의 provider로 다른 제공자(Claude 등)를 쓰지 못하게
@@ -23,6 +38,14 @@ nlq:
 
 # 데모 데이터 - 시뮬레이터가 실시간 속도(1분마다 설비 3대 × 1분 분량)로 계속 보낸다
 simulator:
+  enabled: true
+  # 검사 이미지도 보낸다 (설비별 구간마다 10%, 약 3분에 1장씩 3대). 풀은 배포 후 kubectl cp (차트 values.yaml 주석)
+  # 방문자 업로드(POST /inspections)는 그대로 basic-auth - 공개 페이지에는 시뮬레이터가 보낸 공개 데이터셋 이미지만 보인다
+  inspection:
+    enabled: true
+
+# 검사 원본 이미지는 48시간 뒤 삭제 (판정 결과는 유지) - DB PVC 1Gi
+inspectionImageCleanup:
   enabled: true
 
 # 정밀가공 품질 데이터(KAMP) - 재생 적재로 라이브 데모에서 실시간으로 "도착"하게. CSV ConfigMap은 deploy.sh가 만든다

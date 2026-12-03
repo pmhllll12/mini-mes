@@ -85,6 +85,24 @@ simulator:
   windowSec: 60       # 1회 전송이 나타내는 생산 구간 - intervalSec과 같으면 실시간과 같은 속도
   anomalyRate: 0.03   # 급변 이상 확률 (구간마다)
   driftRate: 0.005    # 설비별 점진적 열화 시작 확률 (구간마다, 열화 1회 20구간)
+  # 검사 이미지 전송 (visionWorker와 함께 켠다). 이미지 풀(vision/make_inspection_pool.py 결과, 공개 데이터셋 test 분할)은
+  # 라이선스상 이미지·저장소에 넣지 않고 PVC에 직접 올린다 - 올리지 않은 product_type은 보내지 않음
+  #   POD=$(kubectl get pod -l app.kubernetes.io/component=simulator -o name | cut -d/ -f2)
+  #   kubectl cp vision/data/inspection_pool/metal_nut $POD:/inspection/metal_nut
+  # 풀을 올린 뒤 시뮬레이터를 재시작해야 읽는다 (시작 시 1회 목록 작성): kubectl rollout restart deploy/<release>-simulator
+  inspection:
+    enabled: false
+    rate: 0.1          # 구간마다 설비별 전송 확률. 원본 이미지를 DB에 저장하므로 낮게 (아래 inspectionImageCleanup)
+    poolStorage: 200Mi # 풀 전체 약 64MB
+
+# 검사 원본 이미지(inspection_image) 정리 - 판정 결과(inspection 행)는 남기고 이미지 바이트만 지운다
+# 이미지가 장당 약 0.4MB(MVTec)라 지우지 않으면 1분 간격·rate 0.1에서 하루 약 130MB씩 DB가 커진다
+# /inspect 목록은 최근 24시간만 보여 주므로 keepHours는 24 이상으로
+inspectionImageCleanup:
+  enabled: false
+  keepHours: 48
+  schedule: "17 * * * *"   # 매시 17분
+  timeZone: Asia/Seoul
 
 # 예약 리포트 - 매일 전날(KST) 설비별 OEE·불량·이상·열화 경보 요약을 daily_report에 저장 (GET /reports/daily로 조회)
 report:
