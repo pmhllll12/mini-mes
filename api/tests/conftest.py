@@ -26,6 +26,7 @@ TRACKED_MODELS = {
     models.AnomalyResult: "anomaly_result_ids",
     models.DriftAlarm: "drift_alarm_ids",
     models.MachiningQualityRecord: "machining_record_ids",
+    models.Inspection: "inspection_ids",
 }
 # 복합 기본키(report_date, equipment_id)라 after_insert로 추적하지 않는다 - 리포트 테스트는 전용 과거 날짜를 쓰고 직접 지운다
 
@@ -54,7 +55,14 @@ def cleanup_test_rows():
 
 def _delete_created(created: dict, statuses: dict) -> None:
     with engine.begin() as conn:
-        # FK 순서: quality_event -> production_log. anomaly_result는 FK 없이 (equipment_id, ts)로 연결
+        # FK 순서: inspection(-> quality_event, production_log, 이미지는 CASCADE) -> quality_event -> production_log.
+        # 워커가 테스트 검사를 판정해 만든 품질 이벤트도 함께 지운다. anomaly_result는 FK 없이 (equipment_id, ts)로 연결
+        worker_events = [r[0] for r in conn.execute(
+            text("DELETE FROM inspection WHERE inspection_id = ANY(:inspection_ids) OR production_log_id = ANY(:log_ids) "
+                 "RETURNING quality_event_id"),
+            created,
+        ) if r[0] is not None]
+        conn.execute(text("DELETE FROM quality_event WHERE event_id = ANY(:ids)"), {"ids": worker_events})
         conn.execute(
             text("DELETE FROM quality_event WHERE event_id = ANY(:event_ids) OR production_log_id = ANY(:log_ids)"),
             created,

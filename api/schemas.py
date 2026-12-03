@@ -209,3 +209,34 @@ class MachiningQualitySummaryOut(BaseModel):
     sensor_comparison: List[MachiningSensorComparison]   # 차이(|effect_size|)가 큰 순
     excluded_constant_columns: List[str]
     prediction: Optional[MachiningPredictionSummary]   # 배치 예측을 실행하지 않았으면 null
+
+
+class InspectionDetection(BaseModel):
+    """검출 1건. box는 원본 이미지 픽셀 좌표 [x1, y1, x2, y2]"""
+    model_config = ConfigDict(populate_by_name=True)
+
+    class_: str = Field(alias="class", serialization_alias="class")
+    confidence: float
+    box: List[float]
+
+
+class InspectionOut(BaseModel):
+    """비전 검사 1건. status=pending이면 판정 필드가 null (vision-worker가 채움)"""
+    model_config = ConfigDict(from_attributes=True)
+
+    inspection_id: int
+    equipment_id: str
+    production_log_id: Optional[int]
+    product_type: str
+    ts: datetime
+    source: Optional[str]
+    status: Literal["pending", "done", "error"]
+    anomaly_score: Optional[float]
+    threshold: Optional[float]
+    is_defect: Optional[bool]
+    defect_class: Optional[str]
+    detections: Optional[List[InspectionDetection]]
+    model_version: Optional[str]
+    error: Optional[str]
+    processed_at: Optional[datetime]
+    quality_event_id: Optional[int]

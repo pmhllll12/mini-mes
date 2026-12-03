@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mini-mes 비전검사</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #667085; --line: #e3e6eb;
+    --accent: #2f6fde; --accent-text: #ffffff; --err: #b42318; --err-bg: #fdecea;
+    --ok: #067647; --ok-bg: #e7f6ee; --code: #f1f3f6; --box: #f04438;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12151b; --panel: #1b1f27; --text: #e6e9ef; --muted: #98a2b3; --line: #2c323d;
+      --accent: #5b8ff0; --accent-text: #0b0e13; --err: #f97066; --err-bg: #3a1d1b;
+      --ok: #47cd89; --ok-bg: #163325; --code: #232833; --box: #ff6b5e;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.6 system-ui, -apple-system, "Segoe UI", "Noto Sans KR", sans-serif; }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 16px 40px; }
+  header { padding: 20px 0 12px; border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 20px; }
+  header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+  nav { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; font-size: 14px; }
+  nav a { padding: 6px 14px; border: 1px solid var(--accent); border-radius: 999px; background: var(--panel);
+          font-weight: 600; line-height: 1.4; }
+  nav a:hover, nav a:focus-visible { background: var(--accent); color: var(--accent-text); text-decoration: none; }
+  a { color: var(--accent); text-decoration: none; }
+  h2 { font-size: 16px; margin: 24px 0 10px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+  label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+  select { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
+           background: var(--panel); color: var(--text); font: inherit; }
+  .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+  #drop { border: 2px dashed var(--line); border-radius: 10px; padding: 28px 12px; text-align: center; cursor: pointer;
+          color: var(--muted); transition: border-color .15s, background-color .15s; }
+  #drop.over, #drop:hover, #drop:focus-visible { border-color: var(--accent); background: var(--code); outline: none; }
+  #drop strong { color: var(--text); }
+  .hint { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .viewer { position: relative; display: inline-block; max-width: 100%; line-height: 0; }
+  .viewer img { max-width: 100%; max-height: 460px; border-radius: 6px; background: var(--code); }
+  .viewer svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .viewer rect { fill: none; stroke: var(--box); stroke-width: 3; vector-effect: non-scaling-stroke; }
+  .viewer text { fill: #fff; font: 600 13px system-ui, sans-serif; }
+  .viewer .tag { fill: var(--box); }
+  .empty { color: var(--muted); font-size: 14px; padding: 40px 0; text-align: center; }
+  .verdict { display: inline-block; padding: 4px 12px; border-radius: 999px; font-weight: 700; font-size: 14px; }
+  .verdict.defect { background: var(--err-bg); color: var(--err); }
+  .verdict.ok { background: var(--ok-bg); color: var(--ok); }
+  .verdict.wait { background: var(--code); color: var(--muted); }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; font-size: 13px; margin: 12px 0 0; }
+  dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
+  .err { background: var(--err-bg); color: var(--err); border-radius: 8px; padding: 8px 12px; font-size: 13px; margin-top: 10px; }
+  .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; font-size: 13px; color: var(--muted); }
+  .toolbar select { width: auto; padding: 4px 8px; font-size: 13px; }
+  .recent { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+  .item { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px; cursor: pointer;
+          font-size: 12px; text-align: left; color: var(--text); font-family: inherit; }
+  .item:hover, .item.sel { border-color: var(--accent); }
+  .item .thumb { aspect-ratio: 1; background: var(--code); border-radius: 4px; overflow: hidden; margin-bottom: 4px; }
+  .item .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .item .row { display: flex; justify-content: space-between; gap: 4px; }
+  .dot { font-weight: 700; } .dot.defect { color: var(--err); } .dot.ok { color: var(--ok); } .dot.wait { color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>mini-mes 비전검사</h1>
+    <p>검사 이미지를 올리면 비전검사 워커가 판정합니다. metal_nut·screw는 정상 이미지로만 학습한 PatchCore 이상탐지(불량이면 이상 영역 박스 1개), steel_surface는 NEU-DET로 학습한 YOLO 불량 유형 탐지입니다. 이미지는 공개 데이터셋(MVTec AD, NEU-DET)이고 설비↔제품 배정은 가상입니다.</p>
+    <nav>
+      <a href="/chat">자연어 질의 채팅</a>
+      <a href="__GRAFANA_URL__">Grafana 대시보드</a>
+      <a href="/docs#/default/create_inspection_inspections_post">API 문서</a>
+    </nav>
+  </header>
+
+  <h2>이미지 검사</h2>
+  <div class="grid">
+    <div class="card">
+      <div class="fields">
+        <div><label for="eq">설비</label><select id="eq"></select></div>
+        <div><label for="pt">제품(모델)</label><select id="pt"></select></div>
+      </div>
+      <div id="drop" tabindex="0" role="button" aria-label="검사 이미지 선택">
+        <strong>이미지를 끌어다 놓거나 클릭해서 선택</strong><br>
+        <span style="font-size:13px">png · jpeg · bmp, 최대 5MB</span>
+      </div>
+      <input id="file" type="file" accept="image/png,image/jpeg,image/bmp" hidden>
+      <div class="hint">제품 종류에 맞는 이미지를 올려야 의미 있는 판정이 나옵니다 (예: metal_nut 모델에 나사 사진을 넣으면 불량으로 나올 수 있음).</div>
+      <div id="uperr"></div>
+    </div>
+
+    <div class="card" id="result">
+      <div class="empty">왼쪽에서 이미지를 올리거나, 아래 최근 검사를 눌러 결과를 확인하세요.</div>
+    </div>
+  </div>
+
+  <h2>최근 검사 (24시간)</h2>
+  <div class="toolbar">
+    <span>제품</span><select id="fpt"><option value="">전체</option></select>
+    <span>판정</span><select id="fdef"><option value="">전체</option><option value="true">불량</option><option value="false">정상</option></select>
+    <span id="rstat"></span>
+  </div>
+  <div class="recent" id="recent"></div>
+</div>
+
+<script>
+const PRODUCT_TYPES = __PRODUCT_TYPES__;
+// 시뮬레이터 기본 배정과 같음 (가상) - 설비를 바꾸면 제품 기본값만 바꾸고, 직접 고를 수 있다
+const DEFAULT_MAP = { "EQ-001": "metal_nut", "EQ-002": "screw", "EQ-003": "steel_surface" };
+const PT_LABEL = { metal_nut: "metal_nut (PatchCore)", screw: "screw (PatchCore)", steel_surface: "steel_surface (YOLO)" };
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmtTime = (s) => s ? new Date(s).toLocaleString("ko-KR", { hour12: false }) : "-";
+const num = (v, d = 4) => (v === null || v === undefined) ? "-" : Number(v).toFixed(d);
+let selectedId = null, pollTimer = null;
+
+function verdictOf(r) {
+  if (r.status === "pending") return { cls: "wait", text: "판정 대기" };
+  if (r.status === "error") return { cls: "defect", text: "오류" };
+  return r.is_defect ? { cls: "defect", text: "불량" } : { cls: "ok", text: "정상" };
+}
+
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  if (!res.ok) {
+    let msg = `${res.status}`;
+    try { const j = await res.json(); msg += ` ${typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail)}`; } catch {}
+    throw new Error(msg);
+  }
+  return res.json();
+}
+
+async function init() {
+  for (const p of PRODUCT_TYPES) {
+    $("pt").add(new Option(PT_LABEL[p] || p, p));
+    $("fpt").add(new Option(p, p));
+  }
+  try {
+    const eqs = await api("/equipment");
+    for (const e of eqs) $("eq").add(new Option(`${e.equipment_id} ${e.name || ""}`.trim(), e.equipment_id));
+  } catch (e) { $("uperr").innerHTML = `<div class="err">설비 목록을 불러오지 못했습니다: ${esc(e.message)}</div>`; }
+  $("eq").addEventListener("change", syncProduct);
+  syncProduct();
+  loadRecent();
+  setInterval(loadRecent, 10000);
+}
+
+function syncProduct() {
+  const p = DEFAULT_MAP[$("eq").value];
+  if (p && PRODUCT_TYPES.includes(p)) $("pt").value = p;
+}
+
+// ---------- 업로드 ----------
+const drop = $("drop"), fileInput = $("file");
+drop.addEventListener("click", () => fileInput.click());
+drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fileInput.click(); } });
+drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files[0]) upload(e.dataTransfer.files[0]); });
+fileInput.addEventListener("change", () => { if (fileInput.files[0]) upload(fileInput.files[0]); fileInput.value = ""; });
+
+async function upload(file) {
+  $("uperr").innerHTML = "";
+  if (!$("eq").value) { $("uperr").innerHTML = `<div class="err">설비를 선택하세요.</div>`; return; }
+  const fd = new FormData();
+  fd.append("equipment_id", $("eq").value);
+  fd.append("product_type", $("pt").value);
+  fd.append("source", `upload:${file.name}`.slice(0, 200));
+  fd.append("file", file);
+  // 판정 전에도 올린 이미지를 바로 보여 준다
+  const localUrl = URL.createObjectURL(file);
+  renderResult({ status: "pending", product_type: $("pt").value, equipment_id: $("eq").value, source: `upload:${file.name}` }, localUrl);
+  try {
+    const r = await api("/inspections", { method: "POST", body: fd });
+    selectedId = r.inspection_id;
+    renderResult(r, localUrl);
+    poll(r.inspection_id, localUrl, Date.now());
+    loadRecent();
+  } catch (e) {
+    $("result").innerHTML = `<div class="empty">업로드 실패</div>`;
+    $("uperr").innerHTML = `<div class="err">업로드 실패: ${esc(e.message)}</div>`;
+  }
+}
+
+function poll(id, imgUrl, started) {
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(async () => {
+    if (selectedId !== id) return;
+    try {
+      const r = await api(`/inspections/${id}`);
+      renderResult(r, imgUrl);
+      if (r.status === "pending") {
+        if (Date.now() - started < 60000) poll(id, imgUrl, started);
+        else $("result").insertAdjacentHTML("beforeend", `<div class="err">60초 동안 판정되지 않았습니다. vision-worker가 실행 중인지, 이 제품 모델이 있는지 확인하세요.</div>`);
+      } else loadRecent();
+    } catch (e) { $("result").insertAdjacentHTML("beforeend", `<div class="err">${esc(e.message)}</div>`); }
+  }, 1000);
+}
+
+// ---------- 결과 ----------
+function renderResult(r, imgUrl) {
+  const v = verdictOf(r);
+  const dets = r.detections || [];
+  const box = dets.map((d) => `<g data-box='${esc(JSON.stringify(d.box))}' data-label='${esc(`${d.class} ${num(d.confidence, r.product_type === "steel_surface" ? 2 : 1)}`)}'></g>`).join("");
+  $("result").innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px">
+      <span class="verdict ${v.cls}">${v.text}</span>
+      <span style="font-size:12px;color:var(--muted)">${r.inspection_id ? "#" + r.inspection_id : "업로드 중…"}</span>
+    </div>
+    <div class="viewer"><img id="rimg" alt="검사 이미지"><svg id="rsvg">${box}</svg></div>
+    <dl>
+      <dt>설비 / 제품</dt><dd>${esc(r.equipment_id || "-")} / ${esc(r.product_type || "-")}</dd>
+      ${r.product_type === "steel_surface"
+        ? `<dt>검출</dt><dd>${dets.length ? dets.map((d) => `${esc(d.class)} (${num(d.confidence, 2)})`).join(", ") : (r.status === "done" ? "없음" : "-")}</dd>
+           <dt>신뢰도 기준</dt><dd>${num(r.threshold, 2)}</dd>`
+        : `<dt>이상 점수</dt><dd>${num(r.anomaly_score)} ${r.threshold ? `(기준 ${num(r.threshold)}, ${num(r.anomaly_score / r.threshold, 2)}배)` : ""}</dd>`}
+      <dt>불량 유형</dt><dd>${esc(r.defect_class || "-")}</dd>
+      <dt>품질 이벤트</dt><dd>${r.quality_event_id ? "#" + r.quality_event_id : "-"}</dd>
+      <dt>모델</dt><dd>${esc(r.model_version || "-")}</dd>
+      <dt>출처</dt><dd>${esc(r.source || "-")}</dd>
+      <dt>등록 / 판정</dt><dd>${fmtTime(r.ts)} / ${fmtTime(r.processed_at)}</dd>
+      ${r.error ? `<dt>오류</dt><dd style="color:var(--err)">${esc(r.error)}</dd>` : ""}
+    </dl>`;
+  const img = $("rimg");
+  img.onload = () => drawBoxes(img);
+  img.src = imgUrl || `/inspections/${r.inspection_id}/image`;
+}
+
+// 박스는 원본 픽셀 좌표 - SVG viewBox를 원본 크기로 두면 화면 크기와 상관없이 맞는다
+function drawBoxes(img) {
+  const svg = $("rsvg"), w = img.naturalWidth, h = img.naturalHeight;
+  svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  svg.setAttribute("preserveAspectRatio", "none");
+  const fs = Math.max(12, Math.round(w / 30));
+  for (const g of svg.querySelectorAll("g[data-box]")) {
+    const [x1, y1, x2, y2] = JSON.parse(g.dataset.box), label = g.dataset.label;
+    const ns = "http://www.w3.org/2000/svg";
+    const rect = document.createElementNS(ns, "rect");
+    rect.setAttribute("x", x1); rect.setAttribute("y", y1);
+    rect.setAttribute("width", Math.max(1, x2 - x1)); rect.setAttribute("height", Math.max(1, y2 - y1));
+    const tw = label.length * fs * 0.6 + 8, ty = y1 >= fs + 4 ? y1 - fs - 4 : y1;
+    const tag = document.createElementNS(ns, "rect");
+    tag.setAttribute("class", "tag"); tag.setAttribute("x", x1); tag.setAttribute("y", ty);
+    tag.setAttribute("width", tw); tag.setAttribute("height", fs + 4);
+    const text = document.createElementNS(ns, "text");
+    text.setAttribute("x", x1 + 4); text.setAttribute("y", ty + fs);
+    text.setAttribute("style", `font-size:${fs}px`); text.textContent = label;
+    g.replaceChildren(rect, tag, text);
+  }
+}
+
+// ---------- 최근 검사 ----------
+$("fpt").addEventListener("change", loadRecent);
+$("fdef").addEventListener("change", loadRecent);
+
+async function loadRecent() {
+  const p = new URLSearchParams({ hours: "24", limit: "48" });
+  if ($("fpt").value) p.set("product_type", $("fpt").value);
+  if ($("fdef").value) p.set("is_defect", $("fdef").value);
+  try {
+    const rows = await api(`/inspections?${p}`);
+    $("rstat").textContent = `${rows.length}건 표시 · 10초마다 갱신`;
+    $("recent").innerHTML = rows.length ? rows.map((r) => {
+      const v = verdictOf(r);
+      return `<button type="button" class="item${r.inspection_id === selectedId ? " sel" : ""}" data-id="${r.inspection_id}">
+        <div class="thumb"><img loading="lazy" alt="" src="/inspections/${r.inspection_id}/image"></div>
+        <div class="row"><span class="dot ${v.cls}">${v.text}</span><span>#${r.inspection_id}</span></div>
+        <div class="row" style="color:var(--muted)"><span>${esc(r.product_type)}</span><span>${esc(r.equipment_id)}</span></div>
+      </button>`;
+    }).join("") : `<div class="empty" style="grid-column:1/-1">최근 24시간 검사가 없습니다.</div>`;
+  } catch (e) { $("rstat").textContent = `목록을 불러오지 못했습니다: ${e.message}`; }
+}
+
+$("recent").addEventListener("click", async (e) => {
+  const item = e.target.closest(".item");
+  if (!item) return;
+  selectedId = Number(item.dataset.id);
+  for (const el of document.querySelectorAll(".item.sel")) el.classList.remove("sel");
+  item.classList.add("sel");
+  try {
+    const r = await api(`/inspections/${selectedId}`);
+    renderResult(r);
+    if (r.status === "pending") poll(r.inspection_id, null, Date.now());
+    $("result").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } catch (err) { $("result").innerHTML = `<div class="err">${esc(err.message)}</div>`; }
+});
+
+init();
+</script>
+</body>
+</html>
