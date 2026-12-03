@@ -1,0 +1,65 @@
+{{- if .Values.visionWorker.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "mini-mes.fullname" . }}-vision-worker
+  labels:
+    {{- include "mini-mes.labels" . | nindent 4 }}
+    app.kubernetes.io/component: vision-worker
+spec:
+  # 모델 PVC가 ReadWriteOnce라 Recreate (판정 중복은 FOR UPDATE SKIP LOCKED로 막지만 PVC 때문에 1개)
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "mini-mes.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: vision-worker
+  template:
+    metadata:
+      labels:
+        {{- include "mini-mes.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: vision-worker
+    spec:
+      containers:
+        - name: vision-worker
+          image: "{{ .Values.visionWorker.image.repository }}:{{ .Values.visionWorker.image.tag }}"
+          imagePullPolicy: {{ .Values.visionWorker.image.pullPolicy }}
+          ports:
+            - name: metrics
+              containerPort: {{ .Values.visionWorker.metricsPort }}
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "mini-mes.fullname" . }}-db
+                  key: DATABASE_URL
+            - name: MODEL_DIR
+              value: /models
+            - name: INTERVAL_SEC
+              value: {{ .Values.visionWorker.intervalSec | quote }}
+            - name: METRICS_PORT
+              value: {{ .Values.visionWorker.metricsPort | quote }}
+          # 워커는 DB 연결 실패·모델 없음에도 죽지 않고 재시도하므로, 메트릭 서버가 떠 있는지로 판단
+          readinessProbe:
+            tcpSocket:
+              port: metrics
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: metrics
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          {{- with .Values.visionWorker.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: models
+              mountPath: /models
+      volumes:
+        - name: models
+          persistentVolumeClaim:
+            claimName: {{ include "mini-mes.fullname" . }}-vision-models
+{{- end }}

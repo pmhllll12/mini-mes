@@ -71,6 +71,48 @@ jobs:
         run: pytest -v
         working-directory: evaluate
 
+  # 비전 검사 워커 - 판정 흐름 테스트(test_worker_db.py)가 Postgres를 쓰므로 DB 서비스 포함. ONNX 모델 없이 실행
+  vision-worker-test:
+    runs-on: ubuntu-24.04
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: mini_mes
+          POSTGRES_USER: mes_user
+          POSTGRES_PASSWORD: mes_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mes_user -d mini_mes"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://mes_user:mes_password@localhost:5432/mini_mes
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r vision-worker/requirements-dev.txt
+
+      - name: Load DB schema
+        run: PGPASSWORD=mes_password psql -h localhost -U mes_user -d mini_mes -f db/schema.sql
+
+      - name: Lint (ruff)
+        run: ruff check vision-worker
+
+      - name: Unit tests (preprocessing, postprocessing, worker DB flow, metrics)
+        run: pytest -v
+        working-directory: vision-worker
+
   chart:
     runs-on: ubuntu-24.04
     steps:
@@ -94,6 +136,9 @@ jobs:
           helm template mini-mes charts/mini-mes > /dev/null
           helm template mini-mes charts/mini-mes --set monitoring.enabled=false --set anomalyWorker.enabled=false > /dev/null
           helm template mini-mes charts/mini-mes --set monitoring.prometheus.persistence.enabled=false > /dev/null
+          helm lint charts/mini-mes --set visionWorker.enabled=true
+          helm template mini-mes charts/mini-mes --set visionWorker.enabled=true > /dev/null
+          helm template mini-mes charts/mini-mes --set visionWorker.enabled=true --set monitoring.enabled=false > /dev/null
           # 서버 values (외부 공개 Ingress 포함)
           helm lint charts/mini-mes -f infra/k3s/values-oci.yaml
           helm template mini-mes charts/mini-mes -f infra/k3s/values-oci.yaml > /dev/null
@@ -118,14 +163,14 @@ jobs:
 
   docker-build:
     runs-on: ubuntu-24.04
-    needs: [test, anomaly-worker-test, chart]
+    needs: [test, anomaly-worker-test, vision-worker-test, chart]
     # main 푸시 때만 GHCR에 올린다 (PR은 빌드만 확인). 서버(Oracle Cloud A1)가 ARM이라 amd64·arm64 둘 다 빌드
     permissions:
       contents: read
       packages: write
     strategy:
       matrix:
-        image: [api, anomaly-worker]
+        image: [api, anomaly-worker, vision-worker]
     steps:
       - uses: actions/checkout@v7
 

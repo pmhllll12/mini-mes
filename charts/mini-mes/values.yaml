@@ -61,6 +61,22 @@ anomalyWorker:
   metricsPort: 9100
   modelStorage: 100Mi
 
+# 비전 검사 워커 (ONNX Runtime CPU) - 기본 꺼짐. 모델(약 550MB)은 이미지·저장소에 넣지 않고 PVC(/models)에 직접 올린다
+#   POD=$(kubectl get pod -l app.kubernetes.io/component=vision-worker -o name | cut -d/ -f2)
+#   kubectl cp vision/export/metal_nut $POD:/models/metal_nut   (product_type마다 model.onnx·model.json)
+# 워커가 파일 변경을 감지해 재시작 없이 읽는다. 모델이 없는 product_type의 검사는 pending으로 남는다
+visionWorker:
+  enabled: false
+  image:
+    repository: mini-mes-vision-worker
+    tag: latest
+    pullPolicy: IfNotPresent
+  intervalSec: 5
+  metricsPort: 9101
+  modelStorage: 1Gi
+  # PatchCore 메모리 뱅크를 통째로 메모리에 올리므로 최소 model.onnx 합계(약 550MB)보다 크게 잡는다. 비우면 제한 없음
+  resources: {}
+
 # 가상 설비 데이터 공급원 (데모 서버용, 기본 꺼짐). files/simulate.py는 simulator/simulate.py 복사본 (CI에서 동기화 검사)
 # 이상탐지 학습 데이터(정상만)를 만들 때는 먼저 멈춘다: kubectl scale deploy/<release>-simulator --replicas=0
 simulator:
