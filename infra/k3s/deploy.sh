@@ -60,7 +60,7 @@ USERS="${MES_ADMIN_USER:-admin}:$(printf '%s' "$MES_ADMIN_PASSWORD" | openssl pa
 
 "${HELM[@]}" upgrade --install mini-mes "$ROOT/charts/mini-mes" \
   -f "$ROOT/infra/k3s/values-oci.yaml" \
-  --set image.tag="$TAG" --set anomalyWorker.image.tag="$TAG" \
+  --set image.tag="$TAG" --set anomalyWorker.image.tag="$TAG" --set visionWorker.image.tag="$TAG" \
   --set monitoring.grafana.adminPassword="$GRAFANA_ADMIN_PASSWORD" \
   "$@" \
   --wait --timeout 10m

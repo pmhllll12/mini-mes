@@ -47,6 +47,10 @@ spec:
             - --window-sec={{ $sim.windowSec }}
             - --anomaly-rate={{ $sim.anomalyRate }}
             - --drift-rate={{ $sim.driftRate }}
+            {{- if $sim.inspection.enabled }}
+            - --inspection-images=/inspection
+            - --inspection-rate={{ $sim.inspection.rate }}
+            {{- end }}
           env:
             - name: PYTHONUNBUFFERED
               value: "1"
@@ -60,8 +64,33 @@ spec:
             - name: script
               mountPath: /sim
               readOnly: true
+            {{- if $sim.inspection.enabled }}
+            # 검사 이미지 풀 - kubectl cp로 채운다 (values.yaml simulator.inspection 주석). 비어 있으면 검사를 보내지 않음
+            - name: inspection-pool
+              mountPath: /inspection
+            {{- end }}
       volumes:
         - name: script
           configMap:
             name: {{ $fullname }}-simulator
+        {{- if $sim.inspection.enabled }}
+        - name: inspection-pool
+          persistentVolumeClaim:
+            claimName: {{ $fullname }}-inspection-pool
+        {{- end }}
+{{- if $sim.inspection.enabled }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $fullname }}-inspection-pool
+  labels:
+    {{- include "mini-mes.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ $sim.inspection.poolStorage }}
+{{- end }}
 {{- end }}

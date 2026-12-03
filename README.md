@@ -444,7 +444,10 @@ ruff check vision-worker
 - vision-worker(`templates/vision-worker-*.yaml`, `visionWorker.enabled`, **기본 꺼짐**)
   - 모델(합계 약 550MB)은 이미지에 넣지 않고 PVC(`<release>-vision-models`, 기본 1Gi)에 `kubectl cp`로 올립니다. 워커가 파일 변경을 감지해 재시작 없이 읽습니다.
   - anomaly-worker와 같이 replicas 1·`Recreate`, 메트릭 포트(9101) TCP probe, `<release>-vision-worker` Service. 메모리 제한은 `visionWorker.resources`로 (모델 3개 기준 약 2GiB 사용)
-  - k3d 설치·`kubectl cp` 동작은 아직 확인하지 않았습니다 (lint·template만 확인)
+  - 12-03 k3d(k3s v1.36.4) 확인: 설치 → 모델 `kubectl cp` → 재시작 없이 로드·판정, 워커 메모리 약 2.2GiB(`kubectl top`)
+- 검사 이미지 공급(차트 0.11.0, 서버 values에서 켬): `simulator.inspection.enabled`면 시뮬레이터가 PVC(`<release>-inspection-pool`)의 이미지 풀에서 설비별 구간마다 `rate`(기본 0.1) 확률로 `POST /inspections`. 풀(공개 데이터셋 test 분할, 약 64MB)은 라이선스상 이미지에 넣지 않고 `kubectl cp`로 올린 뒤 시뮬레이터를 재시작합니다.
+  - 원본 이미지를 DB에 저장하므로 `inspectionImageCleanup` CronJob(매시)이 `keepHours`(기본 48)보다 오래된 검사의 `inspection_image`만 지웁니다 (판정 결과는 유지, 12-03 k3d에서 수동 실행으로 이미지 27건만 삭제·검사 27건 유지 확인). 지우지 않으면 1분 간격·rate 0.1에서 하루 약 130MB씩 늘어 DB PVC(1Gi)가 며칠 만에 찹니다.
+  - 방문자 업로드(`POST /inspections`)는 그대로 basic-auth입니다. 공개 페이지에는 시뮬레이터가 보낸 공개 데이터셋 이미지만 보이고, `/inspect` 하단에 출처·라이선스를 표기합니다.
 - 모니터링(`templates/prometheus.yaml`, `templates/grafana.yaml`, `values.yaml`의 `monitoring.enabled`로 켜고 끔)
   - Prometheus가 api·워커 Service를 스크레이프 (워커를 끄면 대상에서도 빠짐). 저장소는 PVC(`<release>-prometheus-data`, 기본 1Gi, `Recreate` 전략)라 파드를 다시 만들어도 메트릭·열화 경보 이력이 유지됩니다. `monitoring.prometheus.persistence.enabled=false`면 emptyDir(파드 삭제 시 이력 소실).
   - Grafana는 docker compose와 같은 datasource(uid `mini-mes-prometheus`)·대시보드를 프로비저닝. 관리자 계정은 Secret(`<release>-grafana`)이며 기본값 admin/admin은 로컬 검증용입니다 (`--set monitoring.grafana.adminPassword=...`).
