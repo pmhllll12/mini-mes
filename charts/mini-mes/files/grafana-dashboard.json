@@ -373,12 +373,15 @@
     {
       "id": 15,
       "title": "비전검사 불량 판정률 (최근 1시간)",
-      "description": "불량 판정 / (정상 + 불량) 판정. error는 제외. steel_surface(NEU-DET)는 모든 이미지에 불량이 있는 데이터셋이라 100% 근처가 정상 동작.",
+      "description": "불량 판정 / (정상 + 불량) 판정. error는 제외. steel_surface(NEU-DET)는 모든 이미지에 불량이 있는 데이터셋이라 100% 근처가 정상 동작. 색 기준(20% 이상 주황, 50% 이상 빨강)은 실제 라인 기준이고, 로컬 시뮬레이터는 불량이 대부분인 평가 분할 이미지를 보내므로 모두 빨강으로 보인다.",
       "type": "bargauge",
       "datasource": { "type": "prometheus", "uid": "mini-mes-prometheus" },
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 56 },
       "fieldConfig": {
-        "defaults": { "unit": "percentunit", "min": 0, "max": 1, "decimals": 1 },
+        "defaults": {
+          "unit": "percentunit", "min": 0, "max": 1, "decimals": 1,
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 0.2 }, { "color": "red", "value": 0.5 }] }
+        },
         "overrides": []
       },
       "options": {
