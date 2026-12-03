@@ -13,6 +13,12 @@ scrape_configs:
     static_configs:
       - targets: ["{{ $fullname }}-anomaly-worker:{{ .Values.anomalyWorker.metricsPort }}"]
 {{- end }}
+{{- if .Values.visionWorker.enabled }}
+
+  - job_name: "mini-mes-vision-worker"
+    static_configs:
+      - targets: ["{{ $fullname }}-vision-worker:{{ .Values.visionWorker.metricsPort }}"]
+{{- end }}
 {{- end }}
 
 {{- if .Values.monitoring.enabled }}
