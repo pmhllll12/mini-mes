@@ -28,3 +28,6 @@ vision/models/
 vision/export/
 mlruns/
 .pgdata/
+
+# RAG 임베딩 모델 (tools/download_rag_model.py가 받음)
+models/

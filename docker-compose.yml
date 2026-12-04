@@ -38,6 +38,14 @@ services:
       # 공개 서버용 남용 방지 - 하루 질문 상한(0이면 없음), 허용 제공자(쉼표 구분, 비우면 전부)
       NLQ_DAILY_LIMIT: ${NLQ_DAILY_LIMIT:-0}
       NLQ_ALLOWED_PROVIDERS: ${NLQ_ALLOWED_PROVIDERS:-}
+      # RAG 문서 검색 (/rag/search, load_rag_corpus.py). 모델은 tools/download_rag_model.py로 models/rag/에 받음
+      RAG_MODEL_DIR: /rag-models
+      RAG_CORPUS_DIR: /rag-corpus
+      RAG_EMBEDDER: ${RAG_EMBEDDER:-multilingual-e5-small}
+      RAG_SEARCH_MODELS: ${RAG_SEARCH_MODELS:-}
+    volumes:
+      - ./models/rag:/rag-models:ro
+      - ./docs/rag-corpus:/rag-corpus:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"   # 호스트(WSL)에서 도는 Ollama 접속용
     ports:

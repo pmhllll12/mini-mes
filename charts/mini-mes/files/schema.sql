@@ -204,6 +204,7 @@ CREATE EXTENSION IF NOT EXISTS vector;
 
 CREATE TABLE IF NOT EXISTS document (
     document_id   BIGSERIAL PRIMARY KEY,
+    doc_id        VARCHAR(30) NOT NULL UNIQUE,                      -- 문서 번호 (예: ACT-MN-SCR). 원인분석 응답의 인용에 쓴다
     path          VARCHAR(200) NOT NULL UNIQUE,                     -- docs/rag-corpus/ 기준 상대 경로 (적재 기준 키)
     title         VARCHAR(200) NOT NULL,
     doc_type      VARCHAR(30) NOT NULL,                             -- 예: sop(작업표준서) / action(조치 기준) / rca_report(원인분석 보고서)

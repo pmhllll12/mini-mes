@@ -56,6 +56,7 @@ Docker Compose → K3s/Helm → Terraform → CI/CD 순으로 인프라를 단�
 | POST | `/inspections` | 검사 이미지 등록 (multipart: `equipment_id`, `product_type`, `file`, 선택 `production_log_id`) → `pending`으로 저장하고 202. 판정은 vision-worker가 함 |
 | GET | `/inspections?equipment_ids=&hours=&status=&is_defect=&product_type=&format=json\|csv` | 검사 결과 목록 (점수·threshold·불량 여부·클래스·검출 박스·연결된 품질 이벤트), `/inspections/{id}`, `/inspections/{id}/image` |
 | GET | `/inspect` | 비전검사 화면: 이미지 업로드 → 판정 결과와 검출 박스 표시, 최근 24시간 검사 목록 |
+| GET | `/rag/search?q=&k=&product_type=&defect_class=&doc_type=` | RAG 문서 검색: 가상 작업표준서·조치 기준·원인분석 보고서의 절(`##`) 단위 조각을 의미 검색, 문서 번호(`doc_id`)·절 제목·유사도 반환 |
 | POST | `/query` | 자연어 질의 — LLM이 읽기 전용 도구를 호출해 답변 + 근거(호출한 도구·인자·결과) 반환 (API 키 필요) |
 
 ## 설비 status 규칙
@@ -285,6 +286,25 @@ CPU 추론 시간(로컬 i7-8700, 디코딩 포함 평균)은 metal_nut 0.31초,
 docker compose up -d --build vision-worker
 docker compose --profile sim up -d simulator
 # 화면: http://localhost:8001/inspect
+```
+
+## RAG 문서 검색 (11주차, 진행 중)
+
+> **검색 대상 문서는 모두 직접 작성한 가상 문서입니다** ([docs/rag-corpus/](docs/rag-corpus/README.md)). 실제 공정 문서가 아니므로, 이후 원인분석 에이전트 평가는 "근거를 제대로 찾아 인용하는가"를 보는 것이지 실제 원인을 맞히는지가 아닙니다.
+
+- 문서 28개(공통 절차 1, 제품별 작업표준서 3, 불량 유형별 조치 기준 15, 과거 원인분석 보고서 9)를 `##` 절 단위 조각 157개로 나눠 pgvector에 저장합니다. 별도 벡터 DB는 없습니다.
+- 임베딩: 로컬 `intfloat/multilingual-e5-small`(MIT, 384차원) 공식 ONNX를 API 안에서 **onnxruntime으로 실행**합니다 (torch 없음, sentence-transformers 결과와 최대 오차 1e-7 확인). Gemini 임베딩(`gemini-embedding-001`)도 같은 인터페이스로 붙어 있고, 두 모델 비교는 다음 단계 검색 평가에서 합니다.
+- 적재는 멱등입니다. 바뀐 문서만 다시 나누고, 지정한 모델의 임베딩이 없는 조각만 임베딩합니다 (157개 13초, 변경 없으면 0.1초).
+- 검색은 조건(제품·불량 유형·문서 종류)을 건 정확 검색이고 약 20ms입니다. 제품 조건을 주면 공통 문서도 함께 찾습니다.
+- 메모리: 모델을 처음 쓸 때 API 프로세스가 약 0.9~1.2GiB로 늘어납니다 (fp32 가중치 470MB, 그중 단어 사전 임베딩이 약 380MB). 서버 배포 전에 int8 양자화 모델과 검색 품질을 비교할 예정입니다.
+
+```bash
+# 모델 받기 (models/rag/, gitignore) → compose가 api에 마운트
+python tools/download_rag_model.py
+docker compose up -d --build api
+# 적재 (docs/rag-corpus/도 compose가 마운트)
+docker compose exec api python load_rag_corpus.py
+curl -G localhost:8001/rag/search --data-urlencode "q=나사산 꼭대기가 뭉개졌다" -d product_type=screw -d k=3
 ```
 
 ## 자연어 질의 (LLM function calling)

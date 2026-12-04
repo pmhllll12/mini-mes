@@ -9,3 +9,6 @@ anthropic==1.8.0
 google-genai==2.25.0
 python-multipart==0.0.20
 pyyaml==6.0.4
+onnxruntime==1.32.0
+tokenizers==0.23.3
+numpy==2.5.4
