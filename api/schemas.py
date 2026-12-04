@@ -240,3 +240,24 @@ class InspectionOut(BaseModel):
     error: Optional[str]
     processed_at: Optional[datetime]
     quality_event_id: Optional[int]
+
+
+class RagSearchHit(BaseModel):
+    """문서 조각 1개. doc_id(문서 번호)와 heading(절 제목)으로 인용한다"""
+    doc_id: str
+    title: str
+    doc_type: Literal["sop", "action", "rca_report"]
+    product_type: Optional[str]
+    defect_class: Optional[str]
+    path: str
+    chunk_id: int
+    heading: Optional[str]
+    content: str
+    score: float = Field(description="코사인 유사도 (모델마다 분포가 달라 모델 간 비교에는 쓰지 않음)")
+
+
+class RagSearchOut(BaseModel):
+    model: str
+    query: str
+    indexed_chunks: int = Field(description="이 모델로 임베딩된 조각 수 (0이면 적재 안 됨)")
+    results: List[RagSearchHit]

@@ -24,6 +24,8 @@ from quality import calculate_defect_summary
 from anomaly import DRIFT_ALARM_CSV_COLUMNS, list_drift_alarms, summarize_anomalies
 import machining_quality_query as mqq
 import inspection as insp
+import rag
+from embedders import EmbedderUnavailable, get_embedder, search_models
 from report import REPORT_COLUMNS, build_daily_report, load_daily_reports, save_daily_report, yesterday_kst
 from nlq_providers import ClaudeProvider, GeminiProvider, NLQProviderError, OpenAICompatProvider, user_message
 from nlq_quota import DailyQuota
@@ -363,6 +365,36 @@ def get_inspection_image(inspection_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="inspection image not found")
     content_type, data = found
     return Response(content=data, media_type=content_type)
+
+
+# ---------- RAG 문서 검색 (가상 작업표준서·조치 기준·원인분석 보고서) ----------
+
+@app.get("/rag/search", response_model=schemas.RagSearchOut)
+def rag_search(
+    q: str = Query(..., min_length=1, max_length=500, description="검색 질문 (한국어·영어)"),
+    k: int = Query(5, ge=1, le=20),
+    product_type: Optional[str] = Query(None, description="이 제품 문서 + 공통 문서만 (metal_nut, screw, steel_surface)"),
+    defect_class: Optional[str] = Query(None, description="이 불량 유형 문서 + 유형 없는 문서만"),
+    doc_type: Optional[List[str]] = Query(None, description="sop / action / rca_report (여러 개 가능)"),
+    model: Optional[str] = Query(None, description="임베딩 모델 (비우면 기본, RAG_SEARCH_MODELS에 있는 것만)"),
+):
+    """문서 조각을 의미 검색한다. 문서는 load_rag_corpus.py로 적재 (docs/rag-corpus/, 모두 가상 문서)"""
+    allowed = search_models()
+    name = model or allowed[0]
+    if name not in allowed:
+        raise HTTPException(status_code=400, detail=f"model must be one of {allowed}")
+    if doc_type and not set(doc_type) <= set(rag.DOC_TYPES):
+        raise HTTPException(status_code=400, detail=f"doc_type must be in {list(rag.DOC_TYPES)}")
+    try:
+        embedder = get_embedder(name)
+        with engine.connect() as conn:
+            hits = rag.search(conn, embedder, q, k, product_type=product_type, defect_class=defect_class,
+                              doc_types=doc_type)
+            indexed = rag.indexed_chunks(conn, embedder.name)
+    except EmbedderUnavailable as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    return {"model": embedder.name, "query": q, "indexed_chunks": indexed,
+            "results": [vars(h) for h in hits]}
 
 
 # ---------- 정밀가공 품질 (KAMP 데이터셋, 설비 테이블과 별도 도메인) ----------

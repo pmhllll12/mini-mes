@@ -20,8 +20,8 @@ def conn():
 
 def _insert_doc(conn, path: str) -> int:
     return conn.execute(text(
-        "INSERT INTO document (path, title, doc_type, product_type, defect_class, content_hash) "
-        "VALUES (:path, '테스트 문서', 'sop', 'metal_nut', 'scratch', repeat('0', 64)) RETURNING document_id"
+        "INSERT INTO document (doc_id, path, title, doc_type, product_type, defect_class, content_hash) "
+        "VALUES (:path, :path, '테스트 문서', 'sop', 'metal_nut', 'scratch', repeat('0', 64)) RETURNING document_id"
     ), {"path": path}).scalar_one()
 
 
