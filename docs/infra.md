@@ -181,6 +181,7 @@ PC (WSL2 · Docker)                                                        ↓
 ## 한계와 다음 단계
 
 - **스키마 마이그레이션 도구가 없습니다.** DB 초기화 스크립트는 최초 1회만 실행되므로, 서버에 한 번 배포한 뒤 테이블이 추가되면 `schema.sql`을 직접 적용해야 합니다 (현재 스키마는 모두 `IF NOT EXISTS`라 다시 적용해도 안전).
+- **DB 이미지 교체 (12-04, 서버 미적용).** 차트 0.12.0부터 DB 이미지가 `pgvector/pgvector:0.8.7-pg16-trixie`입니다. 같은 PVC로 파드가 다시 만들어지므로(Recreate) 데이터는 그대로지만, 서버 순서는 ① 현재 DB의 버전·OS 확인(`kubectl exec deploy/<release>-db -- sh -c 'postgres --version; cat /etc/debian_version'` — 16.x·trixie(13.x)면 그대로 교체 가능. OS가 bookworm(12.x)이면 glibc가 바뀌어 문자열 인덱스를 `REINDEX`해야 함) ② `pg_dump` 백업 ③ 배포 ④ `kubectl exec -i deploy/<release>-db -- psql -U mes_user -d mini_mes < db/schema.sql`로 RAG 테이블 생성. 로컬 compose(3.2GB 볼륨)는 12-04 같은 방식으로 교체해 행 수·판정 흐름이 그대로인 것을 확인했습니다.
 - 알림 메시지의 Grafana 링크는 외부 공개를 켜면 `https://<host>/grafana/`, 끄면 `http://localhost:3000`(기본값)을 가리킵니다.
 - 자연어 질의 하루 상한은 api 프로세스 메모리에서 셉니다 (replica 1 기준, 재시작하면 0부터). 그 이상은 Gemini 무료 한도 자체가 막습니다.
 - 노드 1대라 VM이 멈추면 서비스도 멈춥니다. PVC는 K3s 기본 local-path(노드 디스크)입니다.

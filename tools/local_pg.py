@@ -73,6 +73,14 @@ def main(argv=None) -> int:
     conn.close()
 
     host_port = admin_uri.split("@", 1)[1].split("/", 1)[0]
+    # pgserver의 pgvector(0.6.2)는 trusted 확장이 아니라 일반 사용자(mes_user)가 만들 수 없다 -> 관리자로 먼저 만든다
+    # (schema.sql의 CREATE EXTENSION IF NOT EXISTS는 이미 있으면 그냥 넘어감. compose·CI는 mes_user가 superuser라 필요 없음)
+    conn = psycopg2.connect(admin_uri.rsplit("/", 1)[0] + f"/{DBNAME}")
+    conn.autocommit = True
+    with conn.cursor() as cur:
+        cur.execute("CREATE EXTENSION IF NOT EXISTS vector")
+    conn.close()
+
     url = f"postgresql://{USER}:{PASSWORD}@{host_port}/{DBNAME}"
     # schema.sql은 IF NOT EXISTS·ON CONFLICT라 여러 번 적용해도 된다 (compose와 달리 매번 적용 - 새 테이블 반영)
     conn = psycopg2.connect(url)
