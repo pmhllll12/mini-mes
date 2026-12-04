@@ -14,6 +14,7 @@ DB 접근은 SQL로 한다 (pgvector 타입을 ORM에 넣지 않으려고). 함�
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -100,8 +101,20 @@ def parse_document(path: Path, root: Path) -> CorpusDoc:
     )
 
 
+def corpus_files(root: Path) -> list[Path]:
+    """코퍼스의 .md 파일 (README 제외). 숨은 폴더·파일(.으로 시작)은 건너뛰고 심볼릭 링크 폴더는 따라간다.
+    쿠버네티스 ConfigMap 볼륨은 실제 파일을 ..<타임스탬프>/ 숨은 폴더에 두고 위 폴더를 심볼릭 링크로 걸기 때문
+    (rglob은 링크를 따라가지 않아 파드마다 다른 숨은 경로가 저장되고, 적재할 때마다 전부 다시 만들게 됨)"""
+    files = []
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=True):
+        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        files += [Path(dirpath) / f for f in filenames
+                  if f.endswith(".md") and not f.startswith(".") and f.lower() != "readme.md"]
+    return sorted(files, key=lambda p: p.relative_to(root).as_posix())
+
+
 def read_corpus(root: Path) -> list[CorpusDoc]:
-    docs = [parse_document(p, root) for p in sorted(root.rglob("*.md")) if p.name.lower() != "readme.md"]
+    docs = [parse_document(p, root) for p in corpus_files(root)]
     seen: dict[str, str] = {}
     for d in docs:
         if d.doc_id in seen:

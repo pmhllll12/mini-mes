@@ -131,6 +131,28 @@ def test_read_corpus_rejects_duplicate_doc_id(corpus):
         rag.read_corpus(corpus)
 
 
+def test_read_corpus_handles_configmap_layout(tmp_path):
+    """ConfigMap 볼륨 구조: 실제 파일은 ..<타임스탬프>/ 숨은 폴더, 위 폴더는 심볼릭 링크.
+    경로는 숨은 폴더가 아니라 링크 이름 기준이어야 파드가 바뀌어도 같다 (12-04 k3d에서 발견)"""
+    real = tmp_path / "..2026_12_04_03_13_43.635477625"
+    (real / "action").mkdir(parents=True)
+    (real / "action" / "a.md").write_text(DOC_A, encoding="utf-8")
+    (real / "common.md").write_text(DOC_COMMON, encoding="utf-8")
+    try:
+        (tmp_path / "..data").symlink_to(real.name, target_is_directory=True)
+        (tmp_path / "action").symlink_to("..data/action", target_is_directory=True)
+        (tmp_path / "common.md").symlink_to("..data/common.md")
+    except OSError:
+        pytest.skip("심볼릭 링크를 만들 권한 없음 (Windows)")
+    assert [d.path for d in rag.read_corpus(tmp_path)] == ["action/a.md", "common.md"]
+
+
+def test_read_corpus_skips_hidden_dirs(corpus):
+    (corpus / ".git").mkdir()
+    (corpus / ".git" / "x.md").write_text(DOC_A, encoding="utf-8")   # 같은 doc_id라 읽으면 중복 오류
+    assert sorted(d.path for d in rag.read_corpus(corpus)) == ["action/a.md", "action/b.md", "common.md"]
+
+
 def test_real_corpus_parses():
     docs = rag.read_corpus(CORPUS)
     assert len(docs) >= 20

@@ -296,7 +296,7 @@ docker compose --profile sim up -d simulator
 - 임베딩: 로컬 `intfloat/multilingual-e5-small`(MIT, 384차원) 공식 ONNX를 API 안에서 **onnxruntime으로 실행**합니다 (torch 없음, sentence-transformers 결과와 최대 오차 1e-7 확인). Gemini 임베딩(`gemini-embedding-001`)도 같은 인터페이스로 붙어 있습니다 (평가는 무료 한도를 써서 보류).
 - 적재는 멱등입니다. 바뀐 문서만 다시 나누고, 지정한 모델의 임베딩이 없는 조각만 임베딩합니다 (157개 13초, 변경 없으면 0.1초).
 - 검색은 조건(제품·불량 유형·문서 종류)을 건 정확 검색이고 약 20ms입니다. 제품 조건을 주면 공통 문서도 함께 찾습니다.
-- 메모리: fp32 모델을 쓰면 API 프로세스가 약 0.9~1.2GiB로 늘어납니다 (가중치 470MB, 그중 단어 사전 임베딩이 약 380MB). int8 양자화본(`download_rag_model.py --int8`, 118MB)은 아래 평가에서 품질이 같고 메모리가 절반이라 서버에는 int8을 쓸 계획입니다.
+- 메모리: fp32 모델을 쓰면 API 프로세스가 약 0.9~1.2GiB로 늘어납니다 (가중치 470MB, 그중 단어 사전 임베딩이 약 380MB). int8 양자화본(`download_rag_model.py --int8`, 118MB)은 아래 평가에서 품질이 같고 메모리가 절반이라 Helm 차트 기본값을 int8로 두었습니다 (k3d에서 api 파드 약 0.5GiB).
 
 ### 검색 평가 (12-04, `evaluate/rag_eval.py`)
 
@@ -486,6 +486,11 @@ ruff check vision-worker
 - 검사 이미지 공급(차트 0.11.0, 서버 values에서 켬): `simulator.inspection.enabled`면 시뮬레이터가 PVC(`<release>-inspection-pool`)의 이미지 풀에서 설비별 구간마다 `rate`(기본 0.1) 확률로 `POST /inspections`. 풀(공개 데이터셋 test 분할, 약 64MB)은 라이선스상 이미지에 넣지 않고 `kubectl cp`로 올린 뒤 시뮬레이터를 재시작합니다.
   - 원본 이미지를 DB에 저장하므로 `inspectionImageCleanup` CronJob(매시)이 `keepHours`(기본 48)보다 오래된 검사의 `inspection_image`만 지웁니다 (판정 결과는 유지, 12-03 k3d에서 수동 실행으로 이미지 27건만 삭제·검사 27건 유지 확인). 지우지 않으면 1분 간격·rate 0.1에서 하루 약 130MB씩 늘어 DB PVC(1Gi)가 며칠 만에 찹니다.
   - 방문자 업로드(`POST /inspections`)는 그대로 basic-auth입니다. 공개 페이지에는 시뮬레이터가 보낸 공개 데이터셋 이미지만 보이고, `/inspect` 하단에 출처·라이선스를 표기합니다.
+- RAG 문서 검색(`templates/rag.yaml`, `rag.enabled`, **기본 꺼짐**, 차트 0.13.0, 서버 values에서 켬)
+  - 문서 원문은 `files/rag-corpus/`(`docs/rag-corpus/` 복사본)를 ConfigMap으로 api 파드 `/rag-corpus`에 마운트합니다. ConfigMap 키에는 `/`를 못 쓰므로 키는 `action__screw__thread_top.md`처럼 바꾸고 볼륨 `items`로 폴더 구조를 되살립니다.
+  - 임베딩 모델(int8, 약 135MB)은 이미지에 넣지 않고 PVC(`<release>-rag-models`)에 `kubectl cp`로 올립니다.
+  - 설치·업그레이드 훅 Job이 `load_rag_corpus.py --if-ready`로 문서를 맞추고 새 조각만 임베딩합니다. 모델이 아직 없으면 문서만, RAG 테이블이 없으면(기존 DB에 `schema.sql` 미적용) 건너뛰고 성공으로 끝납니다.
+  - 12-04 k3d 확인: 설치 → 훅이 문서 28·조각 157 적재, 모델 전 `/rag/search` 503 → `kubectl cp` + `kubectl exec … load_rag_corpus.py`로 157개 임베딩(9.6초) → 검색 정상, 업그레이드·파드 재시작 후 다시 적재해도 "그대로 28·새 임베딩 0", 모델 PVC 유지. api 파드 메모리 약 0.5GiB(최대 0.6GiB).
 - 모니터링(`templates/prometheus.yaml`, `templates/grafana.yaml`, `values.yaml`의 `monitoring.enabled`로 켜고 끔)
   - Prometheus가 api·워커 Service를 스크레이프 (워커를 끄면 대상에서도 빠짐). 저장소는 PVC(`<release>-prometheus-data`, 기본 1Gi, `Recreate` 전략)라 파드를 다시 만들어도 메트릭·열화 경보 이력이 유지됩니다. `monitoring.prometheus.persistence.enabled=false`면 emptyDir(파드 삭제 시 이력 소실).
   - Grafana는 docker compose와 같은 datasource(uid `mini-mes-prometheus`)·대시보드를 프로비저닝. 관리자 계정은 Secret(`<release>-grafana`)이며 기본값 admin/admin은 로컬 검증용입니다 (`--set monitoring.grafana.adminPassword=...`).
@@ -540,6 +545,15 @@ helm upgrade mini-mes charts/mini-mes --set visionWorker.enabled=true
 POD=$(kubectl get pod -l app.kubernetes.io/component=vision-worker -o name | cut -d/ -f2)
 for t in metal_nut screw steel_surface; do kubectl cp vision/export/$t $POD:/models/$t; done
 kubectl logs deploy/mini-mes-vision-worker -f   # 모델 로드 로그 확인
+```
+
+RAG 문서 검색을 함께 확인하려면 (선택, 모델은 `python tools/download_rag_model.py --int8`로 먼저 받기):
+
+```bash
+helm upgrade mini-mes charts/mini-mes --reuse-values --set rag.enabled=true
+POD=$(kubectl get pod -l app.kubernetes.io/component=api -o name | cut -d/ -f2)
+kubectl cp models/rag/multilingual-e5-small-int8 $POD:/rag-models/multilingual-e5-small-int8 -c api
+kubectl exec $POD -c api -- python load_rag_corpus.py   # 처음 한 번 임베딩 (이후 업그레이드 때는 훅 Job이 새 조각만)
 ```
 
 minikube를 쓴다면 2)의 `k3d image import` 대신 `minikube image load mini-mes-api:latest mini-mes-anomaly-worker:latest`를 사용하면 됩니다.

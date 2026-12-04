@@ -77,6 +77,23 @@ visionWorker:
   # PatchCore 메모리 뱅크를 통째로 메모리에 올린다. 모델 3개를 올린 워커가 약 2GiB 사용 (12-03 compose, docker stats). 비우면 제한 없음
   resources: {}
 
+# RAG 문서 검색 (GET /rag/search) - 기본 꺼짐
+# - 문서 원문: files/rag-corpus/ (docs/rag-corpus/ 복사본, CI가 동기화 검사) → ConfigMap → api 파드 /rag-corpus
+# - 임베딩 모델: 이미지·저장소에 넣지 않고 PVC(/rag-models)에 직접 올린다 (tools/download_rag_model.py --int8 결과)
+#     POD=$(kubectl get pod -l app.kubernetes.io/component=api -o name | cut -d/ -f2)
+#     kubectl cp models/rag/multilingual-e5-small-int8 $POD:/rag-models/multilingual-e5-small-int8
+#     kubectl exec $POD -- python load_rag_corpus.py     # 모델을 처음 올린 뒤 1회 임베딩
+# - 적재: 설치·업그레이드 훅 Job이 문서·조각을 맞추고, 모델이 있으면 새 조각만 임베딩 (멱등. 모델이 없으면 문서만,
+#   RAG 테이블이 없으면 건너뜀 - 기존 DB는 schema.sql을 다시 적용해야 테이블이 생김, docs/infra.md)
+# 모델을 올리기 전에는 /rag/search가 503
+rag:
+  enabled: false
+  # int8: 검색 품질은 fp32와 같고 메모리는 절반 (12-04 evaluate/rag_eval.py: MRR 0.911 vs 0.908, 최대 550MB vs 1146MB)
+  embedder: multilingual-e5-small-int8
+  searchModels: ""     # 쉼표 구분, 비우면 embedder 하나만 (Gemini를 넣으면 검색마다 무료 한도 소모)
+  onnxThreads: 1
+  modelStorage: 512Mi  # int8 모델 약 135MB
+
 # 가상 설비 데이터 공급원 (데모 서버용, 기본 꺼짐). files/simulate.py는 simulator/simulate.py 복사본 (CI에서 동기화 검사)
 # 이상탐지 학습 데이터(정상만)를 만들 때는 먼저 멈춘다: kubectl scale deploy/<release>-simulator --replicas=0
 simulator:

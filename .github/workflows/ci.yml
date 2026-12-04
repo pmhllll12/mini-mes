@@ -125,6 +125,7 @@ jobs:
           diff -u monitoring/grafana/dashboards/mini-mes.json charts/mini-mes/files/grafana-dashboard.json
           diff -u monitoring/grafana/provisioning/alerting/alerting.yml charts/mini-mes/files/grafana-alerting.yml
           diff -u simulator/simulate.py charts/mini-mes/files/simulate.py
+          diff -ru docs/rag-corpus charts/mini-mes/files/rag-corpus
 
       - uses: azure/setup-helm@v5
         with:
@@ -139,6 +140,8 @@ jobs:
           helm lint charts/mini-mes --set visionWorker.enabled=true
           helm template mini-mes charts/mini-mes --set visionWorker.enabled=true > /dev/null
           helm template mini-mes charts/mini-mes --set visionWorker.enabled=true --set monitoring.enabled=false > /dev/null
+          helm lint charts/mini-mes --set rag.enabled=true
+          helm template mini-mes charts/mini-mes --set rag.enabled=true > /dev/null
           # 서버 values (외부 공개 Ingress 포함)
           helm lint charts/mini-mes -f infra/k3s/values-oci.yaml
           helm template mini-mes charts/mini-mes -f infra/k3s/values-oci.yaml > /dev/null

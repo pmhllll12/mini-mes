@@ -1,0 +1,83 @@
+{{- if .Values.rag.enabled }}
+{{- /*
+RAG 문서 검색 (values.yaml rag 주석)
+- ConfigMap: files/rag-corpus/ 의 Markdown. 키는 경로의 / 를 __ 로 바꾼 것, 볼륨 items가 폴더 구조로 되살린다
+- PVC: 임베딩 모델 (kubectl cp로 올림). api 파드와 적재 Job이 같이 마운트 - 단일 노드 K3s(local-path)라 RWO로 충분
+- 훅 Job: 설치·업그레이드 때 load_rag_corpus.py --if-ready (멱등). RAG 테이블이 없으면(서버 DB에 schema.sql 미적용) 건너뛰고,
+  모델이 아직 없으면 문서·조각만 맞춘 뒤 성공으로 끝낸다
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "mini-mes.fullname" . }}-rag-corpus
+  labels:
+    {{- include "mini-mes.labels" . | nindent 4 }}
+data:
+  {{- range $path, $_ := .Files.Glob "files/rag-corpus/**.md" }}
+  {{- dict (include "mini-mes.ragCorpusKey" $path) ($.Files.Get $path) | toYaml | nindent 2 }}
+  {{- end }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "mini-mes.fullname" . }}-rag-models
+  labels:
+    {{- include "mini-mes.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ .Values.rag.modelStorage }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "mini-mes.fullname" . }}-rag-load
+  labels:
+    {{- include "mini-mes.labels" . | nindent 4 }}
+    app.kubernetes.io/component: rag-load
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 3
+  template:
+    metadata:
+      labels:
+        {{- include "mini-mes.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: rag-load
+    spec:
+      restartPolicy: Never
+      initContainers:
+        - name: wait-for-db
+          image: {{ .Values.db.image }}
+          command:
+            - sh
+            - -c
+            - |
+              until pg_isready -h {{ include "mini-mes.fullname" . }}-db -p {{ .Values.db.port }} -U {{ .Values.db.user }} -d {{ .Values.db.database }}; do
+                echo "DB 대기 중..."; sleep 2
+              done
+      containers:
+        - name: load
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["python", "load_rag_corpus.py", "--if-ready"]
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "mini-mes.fullname" . }}-db
+                  key: DATABASE_URL
+            {{- include "mini-mes.ragEnv" . | nindent 12 }}
+          volumeMounts:
+            - name: rag-corpus
+              mountPath: /rag-corpus
+              readOnly: true
+            - name: rag-models
+              mountPath: /rag-models
+              readOnly: true
+      volumes:
+        {{- include "mini-mes.ragVolumes" . | nindent 8 }}
+{{- end }}
