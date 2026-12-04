@@ -197,3 +197,38 @@ CREATE TABLE IF NOT EXISTS inspection_image (
     content_type  VARCHAR(30) NOT NULL,
     data          BYTEA NOT NULL
 );
+
+-- RAG (11주차): 불량 유형별 작업표준서·조치 기준·과거 원인분석 보고서를 검색해 원인분석 에이전트의 근거로 쓴다.
+-- 원문은 docs/rag-corpus/에 커밋한 가상 문서 (직접 작성, 실제 공정 문서 아님). 별도 벡터 DB 없이 pgvector 확장 사용
+CREATE EXTENSION IF NOT EXISTS vector;
+
+CREATE TABLE IF NOT EXISTS document (
+    document_id   BIGSERIAL PRIMARY KEY,
+    path          VARCHAR(200) NOT NULL UNIQUE,                     -- docs/rag-corpus/ 기준 상대 경로 (적재 기준 키)
+    title         VARCHAR(200) NOT NULL,
+    doc_type      VARCHAR(30) NOT NULL,                             -- 예: sop(작업표준서) / action(조치 기준) / rca_report(원인분석 보고서)
+    product_type  VARCHAR(30),                                      -- 관련 제품 (inspection.product_type과 같은 값, 공통 문서는 NULL)
+    defect_class  VARCHAR(50),                                      -- 관련 불량 유형 (공통 문서는 NULL)
+    content_hash  CHAR(64) NOT NULL,                                -- 원문 SHA-256. 바뀐 문서만 다시 나누고 임베딩
+    loaded_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS document_chunk (
+    chunk_id      BIGSERIAL PRIMARY KEY,
+    document_id   BIGINT NOT NULL REFERENCES document(document_id) ON DELETE CASCADE,
+    chunk_index   INTEGER NOT NULL,                                 -- 문서 안 순서
+    heading       VARCHAR(200),                                     -- 조각이 속한 절 제목 (인용 표시용)
+    content       TEXT NOT NULL,
+    UNIQUE (document_id, chunk_index)
+);
+
+-- 임베딩은 모델별로 따로 둔다: 로컬 다국어 모델과 Gemini 임베딩을 같은 조각으로 비교하기 위해서.
+-- 모델마다 차원이 달라 차원 없는 vector 타입을 쓰고, 검색은 WHERE model = ... 로 한 모델만 대상으로 한다.
+-- 문서가 수백 조각 수준이라 근사 인덱스(HNSW) 없이 정확 검색(전체 비교)으로 충분
+CREATE TABLE IF NOT EXISTS chunk_embedding (
+    chunk_id      BIGINT NOT NULL REFERENCES document_chunk(chunk_id) ON DELETE CASCADE,
+    model         VARCHAR(100) NOT NULL,                            -- 임베딩 모델 이름 (예: intfloat/multilingual-e5-small)
+    embedding     vector NOT NULL,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (chunk_id, model)
+);

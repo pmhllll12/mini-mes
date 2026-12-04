@@ -594,13 +594,14 @@ kubectl scale deploy/mini-mes-simulator --replicas=1
 | 추가 (10-13) | 실제 공개 데이터 연동: KAMP 정밀가공 품질보증 데이터셋 테이블·멱등 적재(재생 옵션), 조회 API·CSV, 자연어 질의 도구 2개, 불합격률 메트릭·Grafana 패널, Helm 훅 Job·재생 CronJob, 목록 API 잠금 | 완료 (10-13 서버 배포) |
 | 7주 | Terraform(Oracle Cloud: VCN·보안 목록·A1 VM + cloud-init K3s), CI에서 amd64/arm64 이미지를 GHCR에 푸시·Terraform 검사, 문서화·데모 영상 — 10-02 VM 생성·서버 배포(Cloudflare Tunnel 공개), [시연 영상](https://youtu.be/lURO3deVYwU) | ✅ |
 | 8~10주 | 비전검사: MVTec AD PatchCore 이상탐지(metal_nut·screw), NEU-DET YOLO11n 불량 유형 탐지, ONNX CPU 워커, `/inspections` API·`/inspect` 화면, 불량 시 품질 이벤트 자동 생성, 시뮬레이터 가상 연결, Grafana 패널, Helm·CI 연결 | 진행 중 (로컬 compose 동작, 서버 배포 전) |
-| 11~13주 | RAG(pgvector, 가상 작업표준서) + 원인분석 에이전트 + MLOps — 계획: [docs/vision-rca-plan.md](docs/vision-rca-plan.md) | 예정 |
+| 11~13주 | RAG(pgvector, 가상 작업표준서) + 원인분석 에이전트 + MLOps — 계획: [docs/vision-rca-plan.md](docs/vision-rca-plan.md) | 진행 중 (12-04 pgvector·문서 테이블) |
 
 ## 알려진 한계
 
 - 설비 데이터(EQ-001~003)는 시뮬레이터가 만든 가상 데이터이며 실제 설비 데이터가 아닙니다. 실제 데이터는 정밀가공 품질(KAMP) 3일치뿐이고, 설비 테이블과 연결되지 않은 별도 도메인입니다 (오프라인 평가만: 비지도 이상 점수는 AUC 약 0.59, 지도 학습은 0.99 이상이지만 3일·불합격 99건 기준).
 - 정밀가공 데이터: 센서 단위·시간대는 가정(단위 미상, KST)이고, 불합격 99건이 전부 SerialNo 중복 쌍에 속해 라벨 신뢰도를 확인하지 못했습니다. Prometheus 지표는 수집을 시작한 뒤의 재생분만 남아, 원본 기간 전체 추이는 API·자연어 질의로 봅니다.
 - `db/schema.sql`은 DB 최초 생성 시 한 번만 적용됩니다. 새 테이블 추가처럼 모든 문장이 `IF NOT EXISTS`인 변경은 `docker compose exec -T db psql -U mes_user -d mini_mes < db/schema.sql`로 기존 DB에 적용할 수 있고, 컬럼 변경 등은 `docker compose down -v` 후 다시 띄워야 합니다 (모델 볼륨도 지워져 재학습 필요). 마이그레이션 도구는 쓰지 않습니다.
+- DB 이미지는 pgvector 확장이 들어간 `pgvector/pgvector:0.8.7-pg16-trixie`입니다 (RAG 문서 검색용, 12-04 `postgres:16`에서 교체). 기존 `postgres:16`과 같은 PostgreSQL 16.16·Debian trixie(glibc 2.41)라 데이터 볼륨을 그대로 쓰고, 이미지를 바꿔 다시 띄운 뒤 위 명령으로 `schema.sql`을 다시 적용하면 RAG 테이블(`document`·`document_chunk`·`chunk_embedding`)이 생깁니다.
 - 이상탐지 관련 (상세는 [이상탐지 문서](docs/anomaly-detection.md#알려진-한계))
   - 성능 수치는 시뮬레이터가 만든 가상 데이터 기준이며, 시뮬레이터의 이상 패턴은 실제 고장 양상보다 단순합니다. 급변 recall 1.000은 쉬운 이상이라 나온 수치입니다.
   - 특징이 단순합니다(생산실적 1건 단위 3개 + 열화용 이동 구간 2개, 센서 데이터 없음). 점진적 열화 초반(진행도 25% 미만)은 거의 잡지 못합니다.

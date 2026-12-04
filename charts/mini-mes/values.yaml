@@ -42,7 +42,7 @@ ingress:
     sourceHeader: ""
 
 db:
-  image: postgres:16
+  image: pgvector/pgvector:0.8.7-pg16-trixie   # postgres:16 + pgvector 확장 (RAG 문서 검색, schema.sql의 CREATE EXTENSION vector)
   port: 5432
   storage: 1Gi
   user: mes_user

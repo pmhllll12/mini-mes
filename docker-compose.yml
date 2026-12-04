@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgres:16
+    image: pgvector/pgvector:0.8.7-pg16-trixie   # postgres:16 + pgvector (RAG). 같은 PG 16.16·Debian trixie라 기존 데이터 볼륨 그대로 사용
     environment:
       POSTGRES_DB: mini_mes
       POSTGRES_USER: mes_user
