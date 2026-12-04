@@ -65,6 +65,18 @@ spec:
             - name: GRAFANA_PUBLIC_URL   # 채팅 화면의 대시보드 링크
               value: "https://{{ .Values.ingress.host }}/grafana/"
             {{- end }}
+            {{- if .Values.rag.enabled }}
+            # RAG 문서 검색 - 모델은 PVC에 kubectl cp (values.yaml rag 주석)
+            {{- include "mini-mes.ragEnv" . | nindent 12 }}
+            {{- end }}
+          {{- if .Values.rag.enabled }}
+          volumeMounts:
+            - name: rag-corpus
+              mountPath: /rag-corpus
+              readOnly: true
+            - name: rag-models
+              mountPath: /rag-models   # kubectl cp로 쓰므로 읽기 전용 아님
+          {{- end }}
           readinessProbe:
             httpGet:
               path: /health
@@ -77,3 +89,7 @@ spec:
               port: {{ .Values.api.port }}
             initialDelaySeconds: 10
             periodSeconds: 10
+      {{- if .Values.rag.enabled }}
+      volumes:
+        {{- include "mini-mes.ragVolumes" . | nindent 8 }}
+      {{- end }}

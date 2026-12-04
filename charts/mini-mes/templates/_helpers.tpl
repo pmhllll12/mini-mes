@@ -54,3 +54,37 @@ volumes:
       name: {{ .configMap }}
       optional: true
 {{- end -}}
+
+{{/* RAG 문서 원문 ConfigMap 키: 경로의 / 를 __ 로 (ConfigMap 키에는 / 를 쓸 수 없어 볼륨 items로 폴더 구조를 되살린다) */}}
+{{- define "mini-mes.ragCorpusKey" -}}
+{{- trimPrefix "files/rag-corpus/" . | replace "/" "__" -}}
+{{- end -}}
+
+{{/* RAG 볼륨 (api Deployment·적재 Job 공용) */}}
+{{- define "mini-mes.ragVolumes" -}}
+- name: rag-corpus
+  configMap:
+    name: {{ include "mini-mes.fullname" . }}-rag-corpus
+    items:
+      {{- range $path, $_ := .Files.Glob "files/rag-corpus/**.md" }}
+      - key: {{ include "mini-mes.ragCorpusKey" $path }}
+        path: {{ trimPrefix "files/rag-corpus/" $path }}
+      {{- end }}
+- name: rag-models
+  persistentVolumeClaim:
+    claimName: {{ include "mini-mes.fullname" . }}-rag-models
+{{- end -}}
+
+{{/* RAG 환경 변수 (api Deployment·적재 Job 공용) */}}
+{{- define "mini-mes.ragEnv" -}}
+- name: RAG_MODEL_DIR
+  value: /rag-models
+- name: RAG_CORPUS_DIR
+  value: /rag-corpus
+- name: RAG_EMBEDDER
+  value: {{ .Values.rag.embedder | quote }}
+- name: RAG_SEARCH_MODELS
+  value: {{ .Values.rag.searchModels | quote }}
+- name: RAG_ONNX_THREADS
+  value: {{ .Values.rag.onnxThreads | quote }}
+{{- end -}}

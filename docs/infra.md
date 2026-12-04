@@ -127,9 +127,10 @@ PC (WSL2 · Docker)                                                        ↓
 | 알림 | Grafana 알림 규칙 ConfigMap, 웹훅 Secret(optional) | 열화 경보·급변 이상 다발·수집 대상 다운·모델 없음 → Discord |
 | 데모 데이터 (`simulator.enabled`, 기본 꺼짐) | Deployment · ConfigMap(`files/simulate.py`) | api 이미지에 시뮬레이터 스크립트를 마운트해 실행 (별도 이미지 없음), 클러스터 안에서 api Service로 직접 전송 |
 | 정밀가공 데이터 (`machiningData.enabled`, 기본 꺼짐) | 훅 Job(post-install/upgrade) · CronJob · ConfigMap(optional) | api 이미지의 `load_machining_quality.py` 사용. 훅 Job은 테이블이 비었을 때만(`--if-empty`) 재생 적재해 배포할 때마다 재생이 처음으로 돌아가지 않게, CronJob은 3일마다 03:00 KST 재생 재시작. CSV ConfigMap이 없으면 건너뜀 |
+| RAG 문서 검색 (`rag.enabled`, 기본 꺼짐) | ConfigMap(문서 원문) · PVC(임베딩 모델) · 훅 Job(post-install/upgrade) | 문서는 `files/rag-corpus/` 복사본(키의 `/`를 `__`로 바꾸고 볼륨 `items`로 폴더 복원), int8 모델은 `kubectl cp`. 훅 Job은 `load_rag_corpus.py --if-ready`: 멱등, 모델 없으면 문서만, RAG 테이블 없으면 건너뜀 |
 | 외부 공개 (`ingress.enabled`, 기본 꺼짐) | Certificate · Traefik IngressRoute · Middleware(redirect, basic-auth, rateLimit) | 켜면 Grafana를 `/grafana` 하위 경로로 제공(`GF_SERVER_ROOT_URL`), cert-manager·ClusterIssuer는 `deploy.sh`가 설치 |
 
-- `files/schema.sql`, `files/grafana-dashboard.json`, `files/grafana-alerting.yml`, `files/simulate.py`는 원본의 복사본입니다 (Helm은 차트 밖 파일을 못 읽음). CI의 chart 작업이 원본과 diff로 비교해 어긋나면 실패합니다.
+- `files/schema.sql`, `files/grafana-dashboard.json`, `files/grafana-alerting.yml`, `files/simulate.py`, `files/rag-corpus/`는 원본의 복사본입니다 (Helm은 차트 밖 파일을 못 읽음). CI의 chart 작업이 원본과 diff로 비교해 어긋나면 실패합니다.
 - 차트가 쓰는 외부 이미지(postgres, Prometheus, Grafana, curl)는 모두 arm64를 지원합니다.
 
 ## 검증 기록
@@ -156,6 +157,8 @@ PC (WSL2 · Docker)                                                        ↓
 | 2026-10-13 | Oracle Cloud 서버 | `deploy.sh sha-6aa0eb5` (적재 스크립트 테이블 생성 수정 반영) | revision 4 deployed, api·워커·시뮬레이터 새 이미지, 훅 Job은 `--if-empty`로 건너뛰어 재생 유지(1,085행 중 57행 도착), 공개 경로 200·잠금 경로 401 |
 | 2026-10-06 | Oracle Cloud ap-osaka-1 | 카드 청구 문의로 Usage·Budget·Invoice API 읽기 전용 조회 → 할당량 정책에 쓰지 않는 유료 서비스 64개 0 추가 | 10-02~10-05 사용량은 A1 1 OCPU·6GB 상시, 무료 블록 볼륨, 아웃바운드 하루 0.02~0.04로 비용 전부 0 (청구 통화 SGD), 예산 실제·예상 지출 0, 인보이스 0건. 정책 ACTIVE(문장 73개), 적용 후 plan 변경 없음, 서버 /chat 200 |
 
+| 2026-12-04 | k3d (k3s v1.36.4), 차트 0.13.0 | `rag.enabled=true`로 설치(로컬 api 이미지, 모니터링·이상탐지 워커 끔) → int8 모델 `kubectl cp` → 적재 → 이미지 교체 `helm upgrade` → api 재시작 | 훅이 문서 28·조각 157 적재, 모델 전 `/rag/search` 503, 임베딩 157개 9.6초 후 검색 정상(`ACT-SC-TTP` 1위), 업그레이드·재시작 후 적재 "그대로 28·새 임베딩 0", 모델 PVC 유지, api 파드 메모리 494MiB(최대 599MiB, 적재 포함) |
+
 **아직 확인하지 못한 것**
 
 - CronJob이 정해진 시각에 자동 실행되는지, API가 실패할 때 Job이 실패로 처리되는지
@@ -176,12 +179,13 @@ PC (WSL2 · Docker)                                                        ↓
 | 운영 DB에 새 테이블을 추가하면 적재 upsert가 실패할 뻔함 (10-13, 배포 전 발견) | 서버 DB는 `schema.sql`이 다시 실행되지 않아 새 api 파드의 `create_all`이 ORM 모델대로 테이블을 만드는데, 모델에 UNIQUE(upsert 기준)와 `is_serial_conflict` 기본값이 없었음 | 모델에 schema.sql과 같은 제약·인덱스·기본값을 넣고, 빈 DB에서 `create_all` → 적재 → `--if-empty` → 재적재 순서로 재현해 확인 |
 | 서버 배포 때 적재 훅 Job 실패 `relation "machining_quality_record" does not exist` (10-13, 서버) | 태그가 `latest` 그대로라 Deployment 스펙이 바뀌지 않아 `helm upgrade`가 api 파드를 바꾸지 않음 → 테이블을 만드는 `create_all`이 돌지 않은 채 훅이 실행 (k3d는 새로 설치라 드러나지 않음) | 고정 태그(`sha-2635410`)로 재배포해 api 파드가 먼저 바뀌게 함. 적재 스크립트가 같은 ORM 정의로 테이블이 없으면 직접 만들도록 수정 (테이블을 지운 DB에서 `--if-empty` 적재·재실행 확인) |
 | 새 api 이미지 없이 배포하면 적재 Job 실패 (10-13, k3d) | 서버 values는 GHCR `latest`를 쓰므로, 스크립트가 들어간 이미지가 올라가기 전에 배포하면 `load_machining_quality.py` 없음 | main 푸시 → CI의 GHCR 푸시 완료 뒤 배포 |
+| 파드가 바뀔 때마다 RAG 문서를 전부 지우고 다시 적재 (12-04, k3d) | ConfigMap 볼륨은 실제 파일을 `..<타임스탬프>/` 숨은 폴더에 두고 `action/` 등을 심볼릭 링크로 거는데, Python 3.12 `rglob`은 링크 폴더를 따라가지 않아 숨은 폴더 경로(파드마다 다름)가 문서 경로로 저장됨 | `os.walk(followlinks=True)`로 숨은 폴더를 건너뛰고 링크 이름 기준 경로 사용 (같은 구조를 만든 테스트 추가, k3d에서 재시작 후 "그대로 28" 확인) |
 | Grafana 기본 비밀번호로 로그인되는 것처럼 보임 | 익명 Viewer 접근이 켜져 있어 비밀번호가 틀려도 조회 API가 200 | 관리자 API(`/api/admin/settings`)로 다시 확인 → 기본 비밀번호는 401, 설정한 비밀번호만 200 |
 
 ## 한계와 다음 단계
 
 - **스키마 마이그레이션 도구가 없습니다.** DB 초기화 스크립트는 최초 1회만 실행되므로, 서버에 한 번 배포한 뒤 테이블이 추가되면 `schema.sql`을 직접 적용해야 합니다 (현재 스키마는 모두 `IF NOT EXISTS`라 다시 적용해도 안전).
-- **DB 이미지 교체 (12-04, 서버 미적용).** 차트 0.12.0부터 DB 이미지가 `pgvector/pgvector:0.8.7-pg16-trixie`입니다. 같은 PVC로 파드가 다시 만들어지므로(Recreate) 데이터는 그대로지만, 서버 순서는 ① 현재 DB의 버전·OS 확인(`kubectl exec deploy/<release>-db -- sh -c 'postgres --version; cat /etc/debian_version'` — 16.x·trixie(13.x)면 그대로 교체 가능. OS가 bookworm(12.x)이면 glibc가 바뀌어 문자열 인덱스를 `REINDEX`해야 함) ② `pg_dump` 백업 ③ 배포 ④ `kubectl exec -i deploy/<release>-db -- psql -U mes_user -d mini_mes < db/schema.sql`로 RAG 테이블 생성. 로컬 compose(3.2GB 볼륨)는 12-04 같은 방식으로 교체해 행 수·판정 흐름이 그대로인 것을 확인했습니다.
+- **DB 이미지 교체 (12-04, 서버 미적용).** 차트 0.12.0부터 DB 이미지가 `pgvector/pgvector:0.8.7-pg16-trixie`입니다. 같은 PVC로 파드가 다시 만들어지므로(Recreate) 데이터는 그대로지만, 서버 순서는 ① 현재 DB의 버전·OS 확인(`kubectl exec deploy/<release>-db -- sh -c 'postgres --version; cat /etc/debian_version'` — 16.x·trixie(13.x)면 그대로 교체 가능. OS가 bookworm(12.x)이면 glibc가 바뀌어 문자열 인덱스를 `REINDEX`해야 함) ② `pg_dump` 백업 ③ 배포 ④ `kubectl exec -i deploy/<release>-db -- psql -U mes_user -d mini_mes < db/schema.sql`로 RAG 테이블 생성 ⑤ (차트 0.13.0, 서버 values `rag.enabled`) 로컬에서 `python tools/download_rag_model.py --int8` 후 `kubectl cp models/rag/multilingual-e5-small-int8 <api 파드>:/rag-models/multilingual-e5-small-int8 -c api` → `kubectl exec deploy/<release>-api -- python load_rag_corpus.py`. ③의 훅 Job은 테이블이 없어 건너뛰므로 ⑤에서 처음 적재됩니다. 로컬 compose(3.2GB 볼륨)는 12-04 같은 방식으로 교체해 행 수·판정 흐름이 그대로인 것을 확인했습니다.
 - 알림 메시지의 Grafana 링크는 외부 공개를 켜면 `https://<host>/grafana/`, 끄면 `http://localhost:3000`(기본값)을 가리킵니다.
 - 자연어 질의 하루 상한은 api 프로세스 메모리에서 셉니다 (replica 1 기준, 재시작하면 0부터). 그 이상은 Gemini 무료 한도 자체가 막습니다.
 - 노드 1대라 VM이 멈추면 서비스도 멈춥니다. PVC는 K3s 기본 local-path(노드 디스크)입니다.

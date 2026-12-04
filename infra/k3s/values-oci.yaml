@@ -26,6 +26,11 @@ visionWorker:
     limits:
       memory: 3Gi
 
+# RAG 문서 검색 - int8 모델은 배포 후 PVC에 kubectl cp, 기존 서버 DB는 schema.sql을 다시 적용해야 테이블이 생김
+# (차트 values.yaml rag 주석, docs/infra.md). 모델을 올린 api 파드 약 0.5~0.6GiB (12-04 k3d)
+rag:
+  enabled: true
+
 # 자연어 질의 - 방문자용. 평가(13/13)를 통과한 gemini-2.5-flash. 무료 등급 하루 20회는 평가 실행과 공유
 # 질문 1건에 보통 2회(도구 1회 + 답변) 호출 → 방문자는 하루 8건으로 제한해 평가용 여유를 남긴다
 # provider·allowedProviders를 gemini로 고정 - 요청 본문의 provider로 다른 제공자(Claude 등)를 쓰지 못하게
