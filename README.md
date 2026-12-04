@@ -293,18 +293,36 @@ docker compose --profile sim up -d simulator
 > **검색 대상 문서는 모두 직접 작성한 가상 문서입니다** ([docs/rag-corpus/](docs/rag-corpus/README.md)). 실제 공정 문서가 아니므로, 이후 원인분석 에이전트 평가는 "근거를 제대로 찾아 인용하는가"를 보는 것이지 실제 원인을 맞히는지가 아닙니다.
 
 - 문서 28개(공통 절차 1, 제품별 작업표준서 3, 불량 유형별 조치 기준 15, 과거 원인분석 보고서 9)를 `##` 절 단위 조각 157개로 나눠 pgvector에 저장합니다. 별도 벡터 DB는 없습니다.
-- 임베딩: 로컬 `intfloat/multilingual-e5-small`(MIT, 384차원) 공식 ONNX를 API 안에서 **onnxruntime으로 실행**합니다 (torch 없음, sentence-transformers 결과와 최대 오차 1e-7 확인). Gemini 임베딩(`gemini-embedding-001`)도 같은 인터페이스로 붙어 있고, 두 모델 비교는 다음 단계 검색 평가에서 합니다.
+- 임베딩: 로컬 `intfloat/multilingual-e5-small`(MIT, 384차원) 공식 ONNX를 API 안에서 **onnxruntime으로 실행**합니다 (torch 없음, sentence-transformers 결과와 최대 오차 1e-7 확인). Gemini 임베딩(`gemini-embedding-001`)도 같은 인터페이스로 붙어 있습니다 (평가는 무료 한도를 써서 보류).
 - 적재는 멱등입니다. 바뀐 문서만 다시 나누고, 지정한 모델의 임베딩이 없는 조각만 임베딩합니다 (157개 13초, 변경 없으면 0.1초).
 - 검색은 조건(제품·불량 유형·문서 종류)을 건 정확 검색이고 약 20ms입니다. 제품 조건을 주면 공통 문서도 함께 찾습니다.
-- 메모리: 모델을 처음 쓸 때 API 프로세스가 약 0.9~1.2GiB로 늘어납니다 (fp32 가중치 470MB, 그중 단어 사전 임베딩이 약 380MB). 서버 배포 전에 int8 양자화 모델과 검색 품질을 비교할 예정입니다.
+- 메모리: fp32 모델을 쓰면 API 프로세스가 약 0.9~1.2GiB로 늘어납니다 (가중치 470MB, 그중 단어 사전 임베딩이 약 380MB). int8 양자화본(`download_rag_model.py --int8`, 118MB)은 아래 평가에서 품질이 같고 메모리가 절반이라 서버에는 int8을 쓸 계획입니다.
+
+### 검색 평가 (12-04, `evaluate/rag_eval.py`)
+
+질문 50개(증상→조치 기준 30, 작업표준서 11, 과거 사례 9, 그중 조건 있는 질문 9)로 정답 문서가 몇 위에 오는지 쟀습니다. 문서 단위 채점(조각 상위 20개를 문서로 묶음), ONNX 스레드 1개(서버 설정), Windows PC CPU.
+
+| 방식 | hit@1 | hit@3 | MRR | 질문당 시간 | 최대 메모리 |
+|---|---|---|---|---|---|
+| 키워드(BM25, 한글 2-gram) | 0.88 | 1.00 | 0.940 | 0.3ms | 54MB |
+| e5-small fp32 | 0.84 | 0.98 | 0.908 | 13ms | 1,146MB |
+| e5-small int8 | 0.84 | 0.98 | 0.911 | 9ms | 550MB |
+
+- **int8은 fp32와 순위가 거의 같고**(50개 중 3개만 순위가 다름) 메모리는 절반, 속도는 1.5배입니다.
+- **키워드 검색이 임베딩보다 조금 높게 나왔습니다.** 질문과 문서를 같은 사람이 써서 문서 단어를 그대로 쓴 질문이 많기 때문으로 봅니다. 이 평가 세트로는 "임베딩이 키워드보다 낫다"를 보여 주지 못합니다. 반대로 임베딩이 놓친 질문(예: "너트 아랫면이 위로 온 채로 카메라 앞에 들어와요" → 뒤집힘 조치 기준이 4~5위)은 키워드가 1위로 찾아서, 두 방식을 섞는 검색(하이브리드)을 다음 개선 후보로 둡니다.
+- 1위가 아닌 질문 대부분은 같은 불량의 과거 사례(RCA)가 조치 기준보다 먼저 나온 경우입니다. 정답은 평가 전에 정한 그대로 두었습니다.
+- 질문·문서가 모두 가상이고 문서가 28개뿐이라 실제 성능이 아니라 **방식 간 비교용** 수치입니다.
+
 
 ```bash
 # 모델 받기 (models/rag/, gitignore) → compose가 api에 마운트
-python tools/download_rag_model.py
+python tools/download_rag_model.py          # --int8 이면 양자화본도 (pip install onnx)
 docker compose up -d --build api
 # 적재 (docs/rag-corpus/도 compose가 마운트)
 docker compose exec api python load_rag_corpus.py
 curl -G localhost:8001/rag/search --data-urlencode "q=나사산 꼭대기가 뭉개졌다" -d product_type=screw -d k=3
+# 검색 평가 (DB 없이 메모리에서, 방식마다 새 프로세스로 메모리 측정)
+.venv-api/Scripts/python.exe evaluate/rag_eval.py
 ```
 
 ## 자연어 질의 (LLM function calling)
@@ -614,7 +632,7 @@ kubectl scale deploy/mini-mes-simulator --replicas=1
 | 추가 (10-13) | 실제 공개 데이터 연동: KAMP 정밀가공 품질보증 데이터셋 테이블·멱등 적재(재생 옵션), 조회 API·CSV, 자연어 질의 도구 2개, 불합격률 메트릭·Grafana 패널, Helm 훅 Job·재생 CronJob, 목록 API 잠금 | 완료 (10-13 서버 배포) |
 | 7주 | Terraform(Oracle Cloud: VCN·보안 목록·A1 VM + cloud-init K3s), CI에서 amd64/arm64 이미지를 GHCR에 푸시·Terraform 검사, 문서화·데모 영상 — 10-02 VM 생성·서버 배포(Cloudflare Tunnel 공개), [시연 영상](https://youtu.be/lURO3deVYwU) | ✅ |
 | 8~10주 | 비전검사: MVTec AD PatchCore 이상탐지(metal_nut·screw), NEU-DET YOLO11n 불량 유형 탐지, ONNX CPU 워커, `/inspections` API·`/inspect` 화면, 불량 시 품질 이벤트 자동 생성, 시뮬레이터 가상 연결, Grafana 패널, Helm·CI 연결 | 진행 중 (로컬 compose 동작, 서버 배포 전) |
-| 11~13주 | RAG(pgvector, 가상 작업표준서) + 원인분석 에이전트 + MLOps — 계획: [docs/vision-rca-plan.md](docs/vision-rca-plan.md) | 진행 중 (12-04 pgvector·문서 테이블) |
+| 11~13주 | RAG(pgvector, 가상 작업표준서) + 원인분석 에이전트 + MLOps — 계획: [docs/vision-rca-plan.md](docs/vision-rca-plan.md) | 진행 중 (12-04 pgvector·가상 문서 28개·검색 API·검색 평가) |
 
 ## 알려진 한계
 
