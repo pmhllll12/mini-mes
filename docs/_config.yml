@@ -19,3 +19,7 @@ header_pages:
   - infra.md
 
 markdown: kramdown
+
+# RAG 문서 코퍼스(가상 작업표준서 등)는 소개 사이트에 싣지 않는다 (저장소에서만 봄)
+exclude:
+  - rag-corpus
