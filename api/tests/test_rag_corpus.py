@@ -73,3 +73,16 @@ def test_every_defect_class_has_action_standard():
             covered.add((meta["product_type"], meta["defect_class"]))
     expected = {(prod, d) for prod, ds in DEFECT_CLASSES.items() for d in ds}
     assert covered == expected
+
+
+def test_eval_questions_are_answerable():
+    """evaluate/rag_questions.json의 정답 문서가 코퍼스에 있고 질문 조건을 통과한다 (문서를 고치면 평가가 깨지지 않는지)"""
+    import json
+    import sys
+
+    evaluate_dir = CORPUS.parents[1] / "evaluate"
+    sys.path.insert(0, str(evaluate_dir))
+    import rag_eval
+
+    questions = json.loads((evaluate_dir / "rag_questions.json").read_text(encoding="utf-8"))
+    rag_eval.check_questions(questions, rag_eval.load_chunks(CORPUS))

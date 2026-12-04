@@ -6,12 +6,16 @@ api의 embedders.OnnxE5Embedder가 이 폴더 구조를 읽는다.
 
     python tools/download_rag_model.py            # 기본 위치 models/rag/
     python tools/download_rag_model.py --out DIR
+    python tools/download_rag_model.py --int8     # + 8비트 양자화본 models/rag/<이름>-int8/ (pip install onnx 필요)
 
 파일이 이미 있고 SHA-256이 model.json 기록과 같으면 다시 받지 않는다.
+--int8: onnxruntime 동적 양자화(가중치 int8)로 만든 사본. 이름이 달라 chunk_embedding.model 에도 따로 쌓이고,
+RAG_EMBEDDER=<이름>-int8 로 API 기본 모델을 바꿀 수 있다. 품질·메모리 비교는 evaluate/rag_eval.py.
 """
 import argparse
 import hashlib
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -60,10 +64,34 @@ def download(url: str, dest: Path) -> None:
     tmp.replace(dest)
 
 
+def quantize_int8(src: Path, meta: dict) -> Path:
+    """가중치를 int8로 동적 양자화한 사본을 <src>-int8/ 에 만든다. 원본 해시가 같으면 다시 만들지 않는다"""
+    from onnxruntime.quantization import QuantType, quantize_dynamic
+
+    dst = src.with_name(src.name + "-int8")
+    dst.mkdir(exist_ok=True)
+    meta_path = dst / "model.json"
+    old = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
+    source_hash = meta["sha256"]["model.onnx"]
+    if (dst / "model.onnx").exists() and old.get("quantization", {}).get("source_sha256") == source_hash:
+        print(f"  {dst.name}: 이미 있음")
+        return dst
+    print(f"  {dst.name}: 양자화 중", flush=True)
+    quantize_dynamic(src / "model.onnx", dst / "model.onnx", weight_type=QuantType.QInt8)
+    shutil.copyfile(src / "tokenizer.json", dst / "tokenizer.json")
+    q_meta = {**meta, "name": dst.name,
+              "quantization": {"method": "onnxruntime quantize_dynamic", "weight_type": "QInt8",
+                               "source_sha256": source_hash},
+              "sha256": {n: sha256(dst / n) for n in ("model.onnx", "tokenizer.json")}}
+    meta_path.write_text(json.dumps(q_meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return dst
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--model", default="multilingual-e5-small", choices=sorted(MODELS))
     ap.add_argument("--out", type=Path, default=PROJECT / "models" / "rag")
+    ap.add_argument("--int8", action="store_true", help="8비트 양자화본도 만든다 (pip install onnx 필요)")
     args = ap.parse_args()
 
     spec = MODELS[args.model]
@@ -85,6 +113,8 @@ def main() -> int:
     meta = {"name": args.model, **{k: v for k, v in spec.items() if k != "files"}, "sha256": hashes}
     meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"{target} 준비됨")
+    if args.int8:
+        print(f"{quantize_int8(target, meta)} 준비됨")
     return 0
 
 
