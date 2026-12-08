@@ -247,6 +247,7 @@ GPU 규칙은 둘 다 warning, 데이터 없음 = OK입니다. 알림 제목에�
 
 | 2026-12-08 | WSL Docker 일회용 스택 (Grafana 11.3.0, Prometheus v2.55.1), 차트 0.14.2 렌더링 결과 | 학습 GPU 수집·대시보드·알림 (가짜 exporter·웹훅) | 헤더 인증 수집 up, Secret 없을 때 해당 job만 down, 패널 4개 값·렌더링, GPU 온도 위험·GPU 노드 다운 Discord 형식 발송, 복구 후 해소 알림(`✅ 해소 · GPU 노드 다운 · home-pc-rtx3050`, 복구 후 4분 30초 안에) |
 | 2026-12-04 | k3d (k3s v1.36.4), 차트 0.13.0 | `rag.enabled=true`로 설치(로컬 api 이미지, 모니터링·이상탐지 워커 끔) → int8 모델 `kubectl cp` → 적재 → 이미지 교체 `helm upgrade` → api 재시작 | 훅이 문서 28·조각 157 적재, 모델 전 `/rag/search` 503, 임베딩 157개 9.6초 후 검색 정상(`ACT-SC-TTP` 1위), 업그레이드·재시작 후 적재 "그대로 28·새 임베딩 0", 모델 PVC 유지, api 파드 메모리 494MiB(최대 599MiB, 적재 포함) |
+| 2026-12-08 | Oracle Cloud ap-osaka-1 | 작업 PC를 바꿔 서버 SSH 접근을 다시 만듦(예전 PC 사용 불가). 시리얼 콘솔로 GRUB 진입은 실패(펌웨어·GRUB 출력이 안 보임) → 임시 A1 VM에 부트 볼륨을 붙여 `authorized_keys`에 새 키 추가 후 예전 키 삭제, 보안 목록 SSH 허용 IP 교체. 임시 VM 생성이 할당량으로 거부돼 원인 확인 → `quota.tf`에 A1 리전 단위 할당량 두 줄 추가(콘솔에 먼저 적용) | 서비스 중단 약 6분(12:37~12:43), 파드 전부 복구·/chat 200, 임시 VM은 부트 볼륨까지 삭제. 콘솔 변경(보안 목록 IP·할당량)은 Terraform state가 예전 PC에만 있어 코드와 state가 어긋난 상태 |
 
 **아직 확인하지 못한 것**
 

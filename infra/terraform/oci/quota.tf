@@ -86,5 +86,11 @@ resource "oci_limits_quota" "free_tier" {
     "zero multicloud quotas in tenancy",
     "zero secure-desktops quotas in tenancy",
     "zero iot quotas in tenancy",
+    # A1은 AD 단위(standard-a1-*-count) 외에 리전 단위 할당량(standard-a1-*-regional-count)도 있다.
+    # 위 "zero compute-core/memory quotas"가 리전 단위까지 0으로 만들어, 무료 범위 안이어도
+    # 새 A1 VM 생성이 "compartment quotas were exceeded"로 거부됐다 (2026-12-08 임시 VM 생성 때 발견).
+    # 콘솔에서 같은 두 줄을 맨 끝에 추가해 적용했으므로 순서도 콘솔과 같게 맨 끝에 둔다.
+    "set compute-core quota standard-a1-core-regional-count to 2 in tenancy",
+    "set compute-memory quota standard-a1-memory-regional-count to 12 in tenancy",
   ]
 }
