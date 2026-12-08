@@ -151,6 +151,24 @@ monitoring:
     # Secret이 없으면 규칙은 평가·표시되고 발송만 실패
     alerting:
       existingSecret: ""   # 비우면 "<release>-alerting"
+  # 학습 GPU 노드(집 PC nvidia_gpu_exporter) 원격 수집 - 기본 꺼짐, 서버 values-oci에서 켬 (infra/gpu-node/README.md)
+  # 켜면 Prometheus에 "gpu-node" job 추가. 인증 정보는 values에 넣지 않고 Secret을 파일로 마운트해 읽는다:
+  #   cfAccess(Cloudflare Access 서비스 토큰): kubectl create secret generic <release>-gpu-node \
+  #       --from-literal=client-id=... --from-literal=client-secret=...
+  #   basicAuth: kubectl create secret generic <release>-gpu-node --from-literal=username=... --from-literal=password=...
+  # Secret이 없어도 Prometheus는 뜨고 이 job만 수집 실패(up=0 → "GPU 노드 다운" 알림)
+  gpuNode:
+    enabled: false
+    target: ""                # host[:port], 예: gpu-exporter.pmhllll12.cloud
+    scheme: https
+    metricsPath: /metrics
+    instance: home-pc-rtx3050 # instance 라벨 (주소 대신 사람이 읽는 이름)
+    # 터널·인터넷을 거치므로 기본(10s)보다 길게. 집 PC → Cloudflare 왕복이 느릴 때를 위해 timeout도 여유
+    scrapeInterval: 15s
+    scrapeTimeout: 10s
+    auth:
+      type: cfAccess          # cfAccess | basicAuth | none
+      existingSecret: ""      # 비우면 "<release>-gpu-node"
 
 # 정밀가공 품질 데이터(KAMP 정밀가공 품질보증 AI 데이터셋) 적재 - 기본 꺼짐
 # CSV는 라이선스상 저장소·이미지에 넣지 않는다. 미리 ConfigMap으로 올린다 (deploy.sh가 data/raw/에 파일이 있으면 자동으로 만듦)

@@ -41,6 +41,14 @@ nlq:
   dailyLimit: 8
 # Grafana 관리자 비밀번호는 deploy.sh가 GRAFANA_ADMIN_PASSWORD로 넘긴다 (여기 두지 않음)
 
+# 학습 GPU 노드(집 PC RTX 3050) 원격 수집 - 집 PC exporter를 Cloudflare Tunnel + Access 서비스 토큰으로 노출 (infra/gpu-node/README.md)
+# 토큰은 values가 아니라 Secret으로: kubectl create secret generic mini-mes-gpu-node --from-literal=client-id=... --from-literal=client-secret=...
+# 집 PC가 꺼져 있으면 up=0 → "GPU 노드 다운" 알림 (다른 수집 대상에는 영향 없음)
+monitoring:
+  gpuNode:
+    enabled: true
+    target: gpu-exporter.pmhllll12.cloud
+
 # 데모 데이터 - 시뮬레이터가 실시간 속도(1분마다 설비 3대 × 1분 분량)로 계속 보낸다
 simulator:
   enabled: true
