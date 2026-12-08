@@ -19,11 +19,42 @@ scrape_configs:
     static_configs:
       - targets: ["{{ $fullname }}-vision-worker:{{ .Values.visionWorker.metricsPort }}"]
 {{- end }}
+{{- with .Values.monitoring.gpuNode }}
+{{- if .enabled }}
+{{- $dir := "/etc/prometheus-secrets/gpu-node" }}
+
+  # 학습 GPU 노드 (집 PC exporter, Cloudflare Tunnel 경유) - infra/gpu-node/README.md
+  - job_name: "gpu-node"
+    scheme: {{ .scheme }}
+    metrics_path: {{ .metricsPath }}
+    scrape_interval: {{ .scrapeInterval }}
+    scrape_timeout: {{ .scrapeTimeout }}
+    {{- if eq .auth.type "cfAccess" }}
+    http_headers:
+      CF-Access-Client-Id:
+        files: ["{{ $dir }}/client-id"]
+      CF-Access-Client-Secret:
+        files: ["{{ $dir }}/client-secret"]
+    {{- else if eq .auth.type "basicAuth" }}
+    basic_auth:
+      username_file: {{ $dir }}/username
+      password_file: {{ $dir }}/password
+    {{- else if ne .auth.type "none" }}
+    {{- fail "monitoring.gpuNode.auth.type은 cfAccess, basicAuth, none 중 하나" }}
+    {{- end }}
+    static_configs:
+      - targets: ["{{ required "monitoring.gpuNode.target 필요 (예: gpu-exporter.pmhllll12.cloud)" .target }}"]
+        labels:
+          instance: {{ .instance | quote }}
+{{- end }}
+{{- end }}
 {{- end }}
 
 {{- if .Values.monitoring.enabled }}
 {{- $fullname := include "mini-mes.fullname" . }}
 {{- $prom := .Values.monitoring.prometheus }}
+{{- $gpu := .Values.monitoring.gpuNode }}
+{{- $gpuAuth := and $gpu.enabled (ne $gpu.auth.type "none") }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -87,6 +118,12 @@ spec:
               mountPath: /etc/prometheus
             - name: data
               mountPath: /prometheus
+            {{- if $gpuAuth }}
+            # /etc/prometheus는 ConfigMap(읽기 전용)이라 그 아래가 아닌 별도 경로에 마운트
+            - name: gpu-node-auth
+              mountPath: /etc/prometheus-secrets/gpu-node
+              readOnly: true
+            {{- end }}
       volumes:
         - name: config
           configMap:
@@ -98,6 +135,12 @@ spec:
           {{- else }}
           emptyDir: {}
           {{- end }}
+        {{- if $gpuAuth }}
+        - name: gpu-node-auth
+          secret:
+            secretName: {{ $gpu.auth.existingSecret | default (printf "%s-gpu-node" .Release.Name) }}
+            optional: true   # 없으면 gpu-node job만 수집 실패 (Prometheus는 정상)
+        {{- end }}
 {{- if $prom.persistence.enabled }}
 ---
 apiVersion: v1

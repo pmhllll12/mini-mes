@@ -142,6 +142,10 @@ jobs:
           helm template mini-mes charts/mini-mes --set visionWorker.enabled=true --set monitoring.enabled=false > /dev/null
           helm lint charts/mini-mes --set rag.enabled=true
           helm template mini-mes charts/mini-mes --set rag.enabled=true > /dev/null
+          # 학습 GPU 노드 수집 (인증 방식별)
+          helm lint charts/mini-mes --set monitoring.gpuNode.enabled=true --set monitoring.gpuNode.target=gpu.example.com
+          helm template mini-mes charts/mini-mes --set monitoring.gpuNode.enabled=true --set monitoring.gpuNode.target=gpu.example.com --set monitoring.gpuNode.auth.type=basicAuth > /dev/null
+          helm template mini-mes charts/mini-mes --set monitoring.gpuNode.enabled=true --set monitoring.gpuNode.target=gpu.example.com --set monitoring.gpuNode.auth.type=none > /dev/null
           # 서버 values (외부 공개 Ingress 포함)
           helm lint charts/mini-mes -f infra/k3s/values-oci.yaml
           helm template mini-mes charts/mini-mes -f infra/k3s/values-oci.yaml > /dev/null

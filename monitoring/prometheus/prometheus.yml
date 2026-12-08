@@ -13,3 +13,11 @@ scrape_configs:
   - job_name: "mini-mes-vision-worker"
     static_configs:
       - targets: ["vision-worker:9101"]
+
+  # 학습 GPU 노드(집 PC) - 로컬 compose에서는 수집하지 않는다. 서버는 차트 monitoring.gpuNode(values-oci에서 켬)
+  # 같은 PC에서 infra/gpu-node exporter를 띄웠다면 아래처럼 직접 수집할 수 있다 (인증 없이, WSL 안 127.0.0.1:9835)
+  # - job_name: "gpu-node"
+  #   static_configs:
+  #     - targets: ["host.docker.internal:9835"]
+  #       labels:
+  #         instance: "home-pc-rtx3050"
