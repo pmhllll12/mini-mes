@@ -484,6 +484,126 @@
           "refId": "B"
         }
       ]
+    },
+    {
+      "id": 19,
+      "type": "row",
+      "title": "학습 GPU (집 PC RTX 3050)",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 78 },
+      "panels": []
+    },
+    {
+      "id": 20,
+      "title": "GPU 온도",
+      "description": "비전검사 모델을 학습하는 집 PC GPU 온도 (nvidia_gpu_exporter, Cloudflare Tunnel 경유, job gpu-node). 점선 75°C는 \"GPU 온도 위험\" 알림 기준(5분 지속). 서버 Prometheus만 수집하므로 로컬 compose에서는 비어 있고, 집 PC가 꺼져 있어도 비어 있다.",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "mini-mes-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 79 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius", "min": 20, "decimals": 0,
+          "custom": { "thresholdsStyle": { "mode": "dashed" } },
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 75 }] }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "mini-mes-prometheus" },
+          "expr": "nvidia_smi_temperature_gpu{job=\"gpu-node\"}",
+          "legendFormat": "{{instance}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "title": "GPU 사용률",
+      "description": "GPU 연산 유닛 사용률 (nvidia-smi utilization.gpu). 학습 중이면 대부분 90% 이상.",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "mini-mes-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 79 },
+      "fieldConfig": {
+        "defaults": { "unit": "percentunit", "min": 0, "max": 1 },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "mini-mes-prometheus" },
+          "expr": "nvidia_smi_utilization_gpu_ratio{job=\"gpu-node\"}",
+          "legendFormat": "{{instance}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "title": "VRAM 사용량",
+      "description": "GPU 메모리 사용량과 총량(점선, RTX 3050 6GB). PatchCore 메모리 뱅크 coreset·YOLO 배치 크기를 정할 때 참고.",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "mini-mes-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 87 },
+      "fieldConfig": {
+        "defaults": { "unit": "bytes", "min": 0 },
+        "overrides": [
+          {
+            "matcher": { "id": "byFrameRefID", "options": "B" },
+            "properties": [
+              { "id": "custom.lineStyle", "value": { "fill": "dash", "dash": [10, 10] } },
+              { "id": "custom.fillOpacity", "value": 0 }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "mini-mes-prometheus" },
+          "expr": "nvidia_smi_memory_used_bytes{job=\"gpu-node\"}",
+          "legendFormat": "{{instance}} 사용",
+          "refId": "A"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "mini-mes-prometheus" },
+          "expr": "nvidia_smi_memory_total_bytes{job=\"gpu-node\"}",
+          "legendFormat": "{{instance}} 총량",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "title": "GPU 전력",
+      "description": "실제 소비 전력(power.draw). 점선은 전력 한도(power.limit) — 설정값이라 거의 일정하므로 사용량으로 보면 안 된다 (이전 gpu-fleet-ops 대시보드는 한도를 사용량으로 표시했음).",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "mini-mes-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 87 },
+      "fieldConfig": {
+        "defaults": { "unit": "watt", "min": 0, "decimals": 1 },
+        "overrides": [
+          {
+            "matcher": { "id": "byFrameRefID", "options": "B" },
+            "properties": [
+              { "id": "custom.lineStyle", "value": { "fill": "dash", "dash": [10, 10] } },
+              { "id": "custom.lineWidth", "value": 1 }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "mini-mes-prometheus" },
+          "expr": "nvidia_smi_power_draw_watts{job=\"gpu-node\"}",
+          "legendFormat": "{{instance}} 소비 전력",
+          "refId": "A"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "mini-mes-prometheus" },
+          "expr": "nvidia_smi_power_limit_watts{job=\"gpu-node\"}",
+          "legendFormat": "{{instance}} 한도",
+          "refId": "B"
+        }
+      ]
     }
   ]
 }
