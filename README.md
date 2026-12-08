@@ -6,8 +6,8 @@ Docker Compose → K3s/Helm → Terraform → CI/CD 순으로 인프라를 단�
 > **현재 상태:** 7주 로드맵 완료 (핵심 API + 설비 시뮬레이터, 불량 이력 연결, Prometheus/Grafana 모니터링·Discord 알림, GitHub Actions CI, Helm 차트 + k3d 로컬 검증, 이상탐지 워커 + 가상 데이터 기준 성능 평가, 자연어 질의 API — Gemini 13/13 통과, Claude 미평가, 예약 리포트).
 > **실제 공개 데이터 연동 (2026-10-13):** 설비 시뮬레이터와 별도로 KAMP "정밀가공 품질보증 AI 데이터셋"(CNC 가공 1,085건, 합격/불합격 판정)을 적재해 조회 API·자연어 질의·Grafana에서 다룹니다 (아래 "사용 데이터").
 > **배포 상태:** **https://mes.pmhllll12.cloud** 에서 운영 중입니다 (2026-10-02~). Oracle Cloud 상시 무료 ARM VM(오사카, Terraform으로 생성) 위 K3s에 Helm 차트로 배포했고, 포트를 열지 않고 Cloudflare Tunnel로 공개합니다. VM 재고를 기다리는 동안에는 같은 구성을 개인 PC k3d에서 임시로 공개했습니다.
-> **비전검사 (2026-12-02~, 8~10주차):** 공개 데이터셋(MVTec AD·NEU-DET)으로 PatchCore 이상탐지와 YOLO 불량 유형 탐지를 학습하고, ONNX로 변환해 CPU 워커가 검사 이미지를 판정합니다. 불량이면 품질 이벤트를 자동으로 만듭니다 (아래 "비전검사"). 로컬 compose에서 동작하며 서버에는 아직 배포하지 않았습니다.
-> **학습 GPU 원격 모니터링 (2026-12-08~):** 비전검사 모델을 학습하는 집 PC(WSL2, RTX 3050)의 GPU 온도·사용률·VRAM·전력을 서버 Prometheus가 Cloudflare Tunnel(Access 서비스 토큰으로 보호)을 거쳐 수집하고, Grafana "학습 GPU" row와 Discord 알림(GPU 온도 위험·GPU 노드 다운)으로 봅니다 (`infra/gpu-node/`, [docs/infra.md](docs/infra.md#학습-gpu-원격-모니터링)). 차트·설정은 완료, 서버 배포·Cloudflare 설정은 아직입니다.
+> **비전검사 (2026-12-02~, 8~10주차):** 공개 데이터셋(MVTec AD·NEU-DET)으로 PatchCore 이상탐지와 YOLO 불량 유형 탐지를 학습하고, ONNX로 변환해 CPU 워커가 검사 이미지를 판정합니다. 불량이면 품질 이벤트를 자동으로 만듭니다 (아래 "비전검사"). 2026-12-08 서버에 배포해 **https://mes.pmhllll12.cloud/inspect** 에서 동작합니다 (시뮬레이터가 설비별로 검사 이미지를 보내고 워커가 판정, 업로드는 관리자 인증). 같은 날 RAG 문서 검색(`/rag/search`)도 서버에 올렸습니다.
+> **학습 GPU 원격 모니터링 (2026-12-08~):** 비전검사 모델을 학습하는 집 PC(WSL2, RTX 3050)의 GPU 온도·사용률·VRAM·전력을 서버 Prometheus가 Cloudflare Tunnel(Access 서비스 토큰으로 보호)을 거쳐 수집하고, Grafana "학습 GPU" row와 Discord 알림(GPU 온도 위험·GPU 노드 다운)으로 봅니다 (`infra/gpu-node/`, [docs/infra.md](docs/infra.md#학습-gpu-원격-모니터링)). 차트·대시보드·알림 규칙은 2026-12-08 서버에 배포했고, 수집은 Cloudflare 터널·Access 토큰 설정 전이라 꺼 둔 상태입니다(`deploy.sh … --set monitoring.gpuNode.enabled=false`, 켜 두면 "GPU 노드 다운"이 계속 발송됨).
 > **시연 영상 (1분 42초):** https://youtu.be/lURO3deVYwU — 자연어 질의 채팅(근거 표시)·Grafana 대시보드·API 문서를 실제 서버에서 녹화 (2026-10-02, `tools/demo-video/`로 자동 녹화)
 
 프로젝트 소개 페이지(GitHub Pages, Jekyll): https://pmhllll12.github.io/mini-mes/ — 소스는 `docs/` (로컬 미리보기: `cd docs && jekyll serve --port 4002` → http://localhost:4002/mini-mes/)
@@ -652,8 +652,8 @@ kubectl scale deploy/mini-mes-simulator --replicas=1
 | 6주 | 자연어 질의 API(`POST /query`, Claude·Gemini function calling, 읽기 전용 도구 4개(09-29에 열화 경보·일일 리포트 추가해 6개), 근거 반환), 평가 스크립트 — Gemini 13/13 통과(건수·수량 혼동은 도구 필드 이름 수정 후 2회 확인, 시간대 혼동은 KST 변환 후 1회 확인), Claude 미평가 | ✅ |
 | 추가 (10-13) | 실제 공개 데이터 연동: KAMP 정밀가공 품질보증 데이터셋 테이블·멱등 적재(재생 옵션), 조회 API·CSV, 자연어 질의 도구 2개, 불합격률 메트릭·Grafana 패널, Helm 훅 Job·재생 CronJob, 목록 API 잠금 | 완료 (10-13 서버 배포) |
 | 7주 | Terraform(Oracle Cloud: VCN·보안 목록·A1 VM + cloud-init K3s), CI에서 amd64/arm64 이미지를 GHCR에 푸시·Terraform 검사, 문서화·데모 영상 — 10-02 VM 생성·서버 배포(Cloudflare Tunnel 공개), [시연 영상](https://youtu.be/lURO3deVYwU) | ✅ |
-| 8~10주 | 비전검사: MVTec AD PatchCore 이상탐지(metal_nut·screw), NEU-DET YOLO11n 불량 유형 탐지, ONNX CPU 워커, `/inspections` API·`/inspect` 화면, 불량 시 품질 이벤트 자동 생성, 시뮬레이터 가상 연결, Grafana 패널, Helm·CI 연결 | 진행 중 (로컬 compose 동작, 서버 배포 전) |
-| 11~13주 | RAG(pgvector, 가상 작업표준서) + 원인분석 에이전트 + MLOps — 계획: [docs/vision-rca-plan.md](docs/vision-rca-plan.md) | 진행 중 (12-04 pgvector·가상 문서 28개·검색 API·검색 평가) |
+| 8~10주 | 비전검사: MVTec AD PatchCore 이상탐지(metal_nut·screw), NEU-DET YOLO11n 불량 유형 탐지, ONNX CPU 워커, `/inspections` API·`/inspect` 화면, 불량 시 품질 이벤트 자동 생성, 시뮬레이터 가상 연결, Grafana 패널, Helm·CI 연결 | 진행 중 (12-08 서버 배포) |
+| 11~13주 | RAG(pgvector, 가상 작업표준서) + 원인분석 에이전트 + MLOps — 계획: [docs/vision-rca-plan.md](docs/vision-rca-plan.md) | 진행 중 (12-04 pgvector·가상 문서 28개·검색 API·검색 평가, 12-08 서버 배포) |
 
 ## 알려진 한계
 
