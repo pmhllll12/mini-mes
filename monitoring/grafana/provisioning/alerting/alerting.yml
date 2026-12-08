@@ -1,4 +1,4 @@
-# Grafana 알림 (파일 프로비저닝) - 알림 규칙 4개와 Discord 수신처
+# Grafana 알림 (파일 프로비저닝) - 알림 규칙 6개(mini-mes 4 + 학습 GPU 2)와 Discord 수신처
 # 웹훅 URL은 비밀값이라 환경변수 DISCORD_WEBHOOK_URL로만 받는다 (compose: .env, Helm: <release>-alerting Secret)
 # charts/mini-mes/files/grafana-alerting.yml은 이 파일의 복사본 (CI chart 작업이 diff로 검사)
 apiVersion: 1
@@ -23,7 +23,7 @@ templates:
     name: mini-mes
     template: |
       {{ define "mini-mes.title" -}}
-      {{ if eq .Status "firing" }}🔴{{ else }}✅ 해소 ·{{ end }} {{ .CommonLabels.alertname }}{{ if .CommonLabels.equipment_id }} · {{ .CommonLabels.equipment_id }}{{ end }}{{ if eq .CommonLabels.severity "critical" }} [긴급]{{ end }}
+      {{ if eq .Status "firing" }}🔴{{ else }}✅ 해소 ·{{ end }} {{ .CommonLabels.alertname }}{{ if .CommonLabels.equipment_id }} · {{ .CommonLabels.equipment_id }}{{ end }}{{ if .CommonLabels.instance }} · {{ .CommonLabels.instance }}{{ end }}{{ if eq .CommonLabels.severity "critical" }} [긴급]{{ end }}
       {{- end }}
       {{ define "mini-mes.message" -}}
       {{ range .Alerts.Firing }}{{ .Annotations.summary }}
@@ -160,3 +160,67 @@ groups:
         annotations:
           summary: "{{ $labels.equipment_id }} 이상탐지 모델이 없어 판정하지 않고 있습니다"
           description: "정상 데이터로 train.py 학습 필요 (README 이상탐지 워커 절차)."
+
+  # 학습 GPU 노드(집 PC, job gpu-node) - 서버 values-oci에서만 수집. 수집 대상이 없는 환경(compose·차트 기본)은 데이터가 없어 OK
+  # 기존 "수집 대상 다운"(mes-target-down)은 job=~".*(api|anomaly-worker)"만 봐서 gpu-node를 잡지 않는다.
+  # 집 PC는 계획적으로 꺼질 수 있는 노드라 그 규칙(critical, 데이터 없으면 알림)에 넣지 않고 별도 규칙(warning)으로 둔다
+  - orgId: 1
+    name: gpu-node
+    folder: mini-mes
+    interval: 30s
+    rules:
+      - uid: gpu-temp-high
+        title: GPU 온도 위험
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 300, to: 0}
+            datasourceUid: mini-mes-prometheus
+            model:
+              refId: A
+              expr: max by (instance) (nvidia_smi_temperature_gpu{job="gpu-node"})
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [75]}
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }} GPU 온도 {{ printf \"%.0f\" $values.A.Value }}°C (75°C 초과 5분 지속)"
+          description: "학습 배치 크기·케이스 통풍·팬 상태를 확인하세요. Grafana 대시보드 \"학습 GPU\" row에서 사용률·전력과 함께 확인."
+
+      - uid: gpu-node-down
+        title: GPU 노드 다운
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 300, to: 0}
+            datasourceUid: mini-mes-prometheus
+            model:
+              refId: A
+              expr: min by (instance) (up{job="gpu-node"})
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: lt, params: [1]}
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }} 학습 GPU 노드 응답 없음"
+          description: "2분 넘게 수집 실패. 집 PC 전원·WSL → exporter 컨테이너 → cloudflared 서비스 → Access 토큰 순서로 확인 (infra/gpu-node/README.md). 계획된 종료면 Grafana에서 silence."
