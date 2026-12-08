@@ -7,6 +7,7 @@ Docker Compose → K3s/Helm → Terraform → CI/CD 순으로 인프라를 단�
 > **실제 공개 데이터 연동 (2026-10-13):** 설비 시뮬레이터와 별도로 KAMP "정밀가공 품질보증 AI 데이터셋"(CNC 가공 1,085건, 합격/불합격 판정)을 적재해 조회 API·자연어 질의·Grafana에서 다룹니다 (아래 "사용 데이터").
 > **배포 상태:** **https://mes.pmhllll12.cloud** 에서 운영 중입니다 (2026-10-02~). Oracle Cloud 상시 무료 ARM VM(오사카, Terraform으로 생성) 위 K3s에 Helm 차트로 배포했고, 포트를 열지 않고 Cloudflare Tunnel로 공개합니다. VM 재고를 기다리는 동안에는 같은 구성을 개인 PC k3d에서 임시로 공개했습니다.
 > **비전검사 (2026-12-02~, 8~10주차):** 공개 데이터셋(MVTec AD·NEU-DET)으로 PatchCore 이상탐지와 YOLO 불량 유형 탐지를 학습하고, ONNX로 변환해 CPU 워커가 검사 이미지를 판정합니다. 불량이면 품질 이벤트를 자동으로 만듭니다 (아래 "비전검사"). 로컬 compose에서 동작하며 서버에는 아직 배포하지 않았습니다.
+> **학습 GPU 원격 모니터링 (2026-12-08~):** 비전검사 모델을 학습하는 집 PC(WSL2, RTX 3050)의 GPU 온도·사용률·VRAM·전력을 서버 Prometheus가 Cloudflare Tunnel(Access 서비스 토큰으로 보호)을 거쳐 수집하고, Grafana "학습 GPU" row와 Discord 알림(GPU 온도 위험·GPU 노드 다운)으로 봅니다 (`infra/gpu-node/`, [docs/infra.md](docs/infra.md#학습-gpu-원격-모니터링)). 차트·설정은 완료, 서버 배포·Cloudflare 설정은 아직입니다.
 > **시연 영상 (1분 42초):** https://youtu.be/lURO3deVYwU — 자연어 질의 채팅(근거 표시)·Grafana 대시보드·API 문서를 실제 서버에서 녹화 (2026-10-02, `tools/demo-video/`로 자동 녹화)
 
 프로젝트 소개 페이지(GitHub Pages, Jekyll): https://pmhllll12.github.io/mini-mes/ — 소스는 `docs/` (로컬 미리보기: `cd docs && jekyll serve --port 4002` → http://localhost:4002/mini-mes/)
@@ -379,6 +380,10 @@ curl -X POST http://localhost:8001/query -H 'Content-Type: application/json' \
 
 [시뮬레이터·/inspect] → POST /inspections → [PostgreSQL] ←── 대기 건 판정·품질 이벤트 생성 ── [vision-worker (ONNX CPU)]
                                                                          /metrics(:9101) → [Prometheus]
+
+[학습 GPU 노드: 집 PC WSL2 · RTX 3050] nvidia_gpu_exporter(127.0.0.1:9835)
+   └→ cloudflared(Windows 서비스, 나가는 연결만) ⇒ Cloudflare Access(서비스 토큰) ⇐ https ─ [서버 Prometheus, job gpu-node]
+                                                                            └→ [Grafana "학습 GPU" row] → Discord 알림
 ```
 
 자연어 질의(`POST /query`)는 FastAPI 안에서 LLM이 읽기 전용 도구를 호출해 같은 DB를 조회합니다 (위 "자연어 질의" 절).
@@ -413,7 +418,7 @@ curl -X POST http://localhost:8001/query -H 'Content-Type: application/json' \
 
 ![Grafana 알림 규칙](docs/assets/images/grafana-alerts.png)
 
-*Grafana 알림 규칙 4개 (프로비저닝). 급변 이상이 섞인 실행분 직후라 EQ-003의 "급변 이상 다발"이 발생 중입니다. 발생·해제 시 Discord로 전송됩니다.*
+*Grafana 알림 규칙 4개 (프로비저닝, 2026-09-29 화면 — 이후 학습 GPU 규칙 2개 추가). 급변 이상이 섞인 실행분 직후라 EQ-003의 "급변 이상 다발"이 발생 중입니다. 발생·해제 시 Discord로 전송됩니다.*
 
 | 규칙 | 조건 | 심각도 |
 |---|---|---|
@@ -421,6 +426,8 @@ curl -X POST http://localhost:8001/query -H 'Content-Type: application/json' \
 | 급변 이상 다발 | 최근 10분 판정 중 이상 비율 > 20% (판정 5건 이상일 때만). 건수가 아닌 비율이라 시뮬레이터 기본 이상 비율(5%)에서는 울리지 않음 | warning |
 | 수집 대상 다운 | api·워커 `up == 0`이 1분 지속 | critical |
 | 이상탐지 모델 없음 | `mes_anomaly_model_loaded == 0`이 5분 지속 | warning |
+| GPU 온도 위험 | 학습 GPU(`job="gpu-node"`) 온도 > 75°C가 5분 지속 | warning |
+| GPU 노드 다운 | `up{job="gpu-node"} == 0`이 2분 지속. "수집 대상 다운"은 api·anomaly-worker job만 보므로 별도 규칙 (집 PC는 꺼질 수 있어 warning) | warning |
 
 - 수신처: Discord 웹훅. URL은 `.env`의 `DISCORD_WEBHOOK_URL`(Helm은 `<release>-alerting` Secret, `infra/k3s/deploy.sh`가 `.env`에서 만듦)으로만 받습니다. 알림은 `알림 이름 + 설비`로 묶고 30초 대기 후 발송, 계속되면 4시간마다 재발송, 해소되면 해소 알림.
 - URL이 없으면 Grafana가 시작하지 못하므로(`could not find webhook url`) 연결되지 않는 예약 도메인(`.invalid`)을 기본값으로 둡니다. 규칙은 평가·표시되고 발송만 실패합니다.
@@ -436,7 +443,7 @@ curl -X POST http://localhost:8001/query -H 'Content-Type: application/json' \
 - `test`: 의존성 설치 → 코드 문법 검사(ruff) → API 테스트(pytest). 테스트는 Postgres 서비스 컨테이너에 `db/schema.sql`을 적용한 뒤 그 위에서 동작합니다.
 - `anomaly-worker-test`: ruff(`anomaly-worker`, `evaluate`) → 워커 단위 테스트(특징 추출, 점수·threshold 계산, 모델 저장/로드, 모델 없음 처리) → 평가 지표(precision/recall/F1) 단위 테스트. DB 없이 실행됩니다.
 - `vision-worker-test`: ruff → vision-worker 테스트(전처리·후처리, 판정 기록·품질 이벤트 연결·오류 처리·모델 없는 종류 보류, 메트릭). ONNX 모델 없이 가짜 판정기로 돌고, 판정 흐름 테스트를 위해 Postgres 서비스 컨테이너를 씁니다.
-- `chart`: 차트 복사본(`files/schema.sql`, `files/grafana-dashboard.json`)이 원본과 같은지 diff로 검사 → `helm lint` → `helm template`(모니터링·워커 켬/끔, 비전 워커 켬).
+- `chart`: 차트 복사본(`files/schema.sql`, `files/grafana-dashboard.json`, `files/grafana-alerting.yml` 등)이 원본과 같은지 diff로 검사 → `helm lint` → `helm template`(모니터링·워커 켬/끔, 비전 워커 켬, 학습 GPU 수집 인증 방식별).
 - `docker-build`: 위 작업들이 통과하면 API·anomaly-worker·vision-worker 이미지를 빌드합니다.
 
 로컬에서 테스트를 돌리려면 Postgres가 필요합니다 (예: `docker compose up -d db`로 이미 띄워둔 DB를 사용해도 됩니다).

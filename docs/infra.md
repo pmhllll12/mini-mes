@@ -94,6 +94,7 @@ PC (WSL2 · Docker)                                                        ↓
 | Terraform 파일 | `terraform.tfvars`, state, plan, kubeconfig는 gitignore | 테넌시 ID·IP·state의 자원 정보가 저장소에 올라가지 않게 |
 | LLM 키 | `.env` → `kubectl create secret`, 차트는 `optional` 참조 | values(커밋됨)에 키를 넣지 않음. Secret이 없어도 `/query`만 503 |
 | Grafana 관리자 비밀번호 | 배포 스크립트가 `GRAFANA_ADMIN_PASSWORD`로 전달 | 차트 기본값(admin)은 로컬 검증용 |
+| 학습 GPU exporter (집 PC) | 127.0.0.1 바인딩 + Cloudflare Tunnel + Access 서비스 토큰, 토큰은 `<release>-gpu-node` Secret 파일 | 집 PC에 인바운드 포트를 열지 않고, 토큰 없는 요청은 Cloudflare 엣지에서 차단 (아래 "학습 GPU 원격 모니터링") |
 | Discord 웹훅 URL | `.env` → `<release>-alerting` Secret(optional), 없으면 `.invalid` 기본값 | URL만 알면 누구나 채널에 글을 쓸 수 있는 비밀값. 없어도 Grafana는 떠야 함 |
 
 - Oracle의 Ubuntu 이미지는 기본 iptables가 22번 외 INPUT과 **모든 FORWARD를 REJECT**해 파드 네트워크가 막힙니다. cloud-init에서 REJECT 규칙만 지우고, 외부 방화벽 역할은 VCN 보안 목록에 맡깁니다.
@@ -115,7 +116,7 @@ PC (WSL2 · Docker)                                                        ↓
 - Terraform은 CI에서 자격 증명 없이 문법·구성만 검사하고, `plan`/`apply`는 로컬에서 합니다.
 - **자동 배포(CD)는 아직 없습니다.** 서버 SSH가 내 IP에만 열려 있어 GitHub Actions 러너가 접속할 수 없기 때문입니다. 배포는 `infra/k3s/deploy.sh <이미지 태그>`로 커밋 단위 태그를 지정해 합니다. 서버 안에서 이미지를 끌어오는 방식(pull 기반 GitOps)이 다음 후보입니다.
 
-## Helm 차트 (`charts/mini-mes/`, 0.9.1)
+## Helm 차트 (`charts/mini-mes/`, 0.14.2)
 
 | 구성 요소 | 리소스 | 비고 |
 |---|---|---|
@@ -124,7 +125,8 @@ PC (WSL2 · Docker)                                                        ↓
 | anomaly-worker | Deployment · Service(메트릭) · PVC(모델) | 모델은 PVC에 저장, 파드를 다시 만들어도 유지 |
 | Prometheus · Grafana | Deployment · Service · PVC(Prometheus) · ConfigMap | compose의 `monitoring/` 구성과 같음, 대시보드 프로비저닝 |
 | 일일 리포트 | CronJob | 매일 00:10 `Asia/Seoul`에 `POST /reports/daily` (전날 리포트 저장) |
-| 알림 | Grafana 알림 규칙 ConfigMap, 웹훅 Secret(optional) | 열화 경보·급변 이상 다발·수집 대상 다운·모델 없음 → Discord |
+| 알림 | Grafana 알림 규칙 ConfigMap, 웹훅 Secret(optional) | 열화 경보·급변 이상 다발·수집 대상 다운·모델 없음, 학습 GPU 온도 위험·노드 다운 → Discord |
+| 학습 GPU 수집 (`monitoring.gpuNode.enabled`, 기본 꺼짐) | Prometheus job `gpu-node` · Secret 볼륨(optional) | 집 PC exporter를 Cloudflare Tunnel로 수집, Access 서비스 토큰 헤더는 Secret 파일에서 (아래 "학습 GPU 원격 모니터링") |
 | 데모 데이터 (`simulator.enabled`, 기본 꺼짐) | Deployment · ConfigMap(`files/simulate.py`) | api 이미지에 시뮬레이터 스크립트를 마운트해 실행 (별도 이미지 없음), 클러스터 안에서 api Service로 직접 전송 |
 | 정밀가공 데이터 (`machiningData.enabled`, 기본 꺼짐) | 훅 Job(post-install/upgrade) · CronJob · ConfigMap(optional) | api 이미지의 `load_machining_quality.py` 사용. 훅 Job은 테이블이 비었을 때만(`--if-empty`) 재생 적재해 배포할 때마다 재생이 처음으로 돌아가지 않게, CronJob은 3일마다 03:00 KST 재생 재시작. CSV ConfigMap이 없으면 건너뜀 |
 | RAG 문서 검색 (`rag.enabled`, 기본 꺼짐) | ConfigMap(문서 원문) · PVC(임베딩 모델) · 훅 Job(post-install/upgrade) | 문서는 `files/rag-corpus/` 복사본(키의 `/`를 `__`로 바꾸고 볼륨 `items`로 폴더 복원), int8 모델은 `kubectl cp`. 훅 Job은 `load_rag_corpus.py --if-ready`: 멱등, 모델 없으면 문서만, RAG 테이블 없으면 건너뜀 |
@@ -132,6 +134,92 @@ PC (WSL2 · Docker)                                                        ↓
 
 - `files/schema.sql`, `files/grafana-dashboard.json`, `files/grafana-alerting.yml`, `files/simulate.py`, `files/rag-corpus/`는 원본의 복사본입니다 (Helm은 차트 밖 파일을 못 읽음). CI의 chart 작업이 원본과 diff로 비교해 어긋나면 실패합니다.
 - 차트가 쓰는 외부 이미지(postgres, Prometheus, Grafana, curl)는 모두 arm64를 지원합니다.
+
+## 학습 GPU 원격 모니터링
+
+비전검사 모델(PatchCore·YOLO)은 집 PC(Windows 11 + WSL2 Ubuntu, RTX 3050 6GB)에서 학습합니다. 이 GPU의 온도·사용률·VRAM·전력을
+서버의 mini-mes Prometheus/Grafana에서 함께 보고, 과열·노드 다운을 Discord로 받습니다.
+이전에는 별도 레포(`gpu-fleet-ops`)에서 로컬 Prometheus/Grafana로만 보던 것을 이 레포 하나로 합쳤습니다 (2026-12-08).
+
+### 아키텍처
+
+```
+집 PC (Windows 11 + WSL2, RTX 3050)
+ ├ WSL Docker: nvidia_gpu_exporter 1.2.1 ── 127.0.0.1:9835 (LAN 비공개)
+ └ cloudflared (Windows 서비스) ── localhost:9835 ── 나가는 연결만 (인바운드 포트 없음)
+        ║ Cloudflare Tunnel
+        ▼
+Cloudflare 엣지: gpu-exporter.pmhllll12.cloud
+ └ Access (Service Auth 정책) ── 서비스 토큰 헤더가 없으면 여기서 차단
+        ▲ https + CF-Access-Client-Id / CF-Access-Client-Secret
+        │
+OCI K3s (mini-mes 차트, values-oci)
+ ├ Prometheus ── job "gpu-node", 15초 간격 (토큰은 Secret 파일)
+ ├ Grafana ── "mini-mes 개요" 대시보드의 "학습 GPU" row
+ └ Grafana Alerting ── GPU 온도 위험 / GPU 노드 다운 ──→ Discord
+```
+
+| 구성 요소 | 위치 | 비고 |
+|---|---|---|
+| exporter | `infra/gpu-node/docker-compose.yaml` (집 PC WSL) | 127.0.0.1에만 바인딩 — LAN에 열지 않음 |
+| 터널·Access | Cloudflare Zero Trust (집 PC의 기존 cloudflared 서비스에 호스트명 추가) | 설정 절차: `infra/gpu-node/README.md` |
+| 수집 | 차트 `monitoring.gpuNode` (기본 꺼짐) → `infra/k3s/values-oci.yaml`에서만 켬 | job `gpu-node`, instance `home-pc-rtx3050`, 15초 간격. 로컬 compose `prometheus.yml`은 주석 예시만 |
+| 대시보드 | "mini-mes 개요" 아래 "학습 GPU" row: 온도·사용률·VRAM(총량 점선)·전력 | 전력은 `nvidia_smi_power_draw_watts`. `gpu-fleet-ops`는 `power_limit_watts`(고정 설정값)를 사용량으로 표시하고 있었음 → 한도는 점선 기준선으로만 |
+| 알림 | `grafana-alerting.yml`의 `gpu-node` 그룹: GPU 온도 위험(> 75°C 5분), GPU 노드 다운(`up == 0` 2분) | 기존 Discord 수신처. 둘 다 warning, 데이터 없음 = OK |
+
+### 보안 선택: Cloudflare Access 서비스 토큰
+
+GPU 메트릭이 민감하진 않지만, 공개 호스트명이면 누구나 집 PC까지 요청을 보낼 수 있고 GPU 모델·드라이버·학습 시간대가 드러납니다.
+
+| 선택지 | 판단 |
+|---|---|
+| **Access 서비스 토큰 (선택)** | 토큰 없는 요청을 **Cloudflare 엣지에서** 막아 집 PC 트래픽이 생기지 않음. exporter를 바꾸지 않음. Zero Trust 대시보드에서 토큰 만료·폐기·재발급, 허용·거부 로그 |
+| exporter basic auth | 모든 요청이 터널을 타고 집 PC까지 와서 거부됨. exporter에 웹 설정·bcrypt 해시 파일을 붙여야 함. 차트는 지원(`auth.type: basicAuth`)하지만 Cloudflare를 쓰지 않을 때용 |
+| 인증 없이 공개 | 제외 |
+
+- Prometheus v2.55.1의 `http_headers.<이름>.files`로 `CF-Access-Client-Id`·`CF-Access-Client-Secret` 헤더를 보냅니다. 값은 values·저장소에 넣지 않고 `<release>-gpu-node` Secret을 `/etc/prometheus-secrets/gpu-node`에 파일로 마운트합니다(`/etc/prometheus`는 읽기 전용 ConfigMap이라 그 아래에 겹쳐 마운트하지 않음).
+- Secret은 `optional`이라, 없거나 키가 틀려도 Prometheus는 정상으로 뜨고 `gpu-node` job만 실패합니다(→ "GPU 노드 다운" 알림). Secret 값은 요청마다 파일에서 읽으므로 교체 후 재시작이 필요 없습니다.
+- 헤더는 엣지까지 HTTPS로만 갑니다. Access 정책을 잘못 만들면(Bypass·Everyone) 그대로 공개되므로, 설정 직후 토큰 없는 `curl`이 302/403인지 확인합니다.
+
+### 알림 규칙을 따로 둔 이유
+
+기존 "수집 대상 다운"(`mes-target-down`)은 `up{job=~".*(api|anomaly-worker)"}`만 보므로 `gpu-node`를 잡지 않습니다.
+정규식에 넣지 않고 별도 규칙으로 둔 이유는, 집 PC는 학습하지 않을 때 **계획적으로 꺼지는 노드**라 서비스 장애(critical)와 같은 급으로 울리면 안 되고,
+그 규칙은 데이터가 없으면 알림(`noDataState: Alerting`)이라 GPU 수집을 켜지 않은 compose·차트 기본 환경에서도 울리게 되기 때문입니다.
+GPU 규칙은 둘 다 warning, 데이터 없음 = OK입니다. 알림 제목에는 `instance`(예: `🔴 GPU 노드 다운 · home-pc-rtx3050`)가 붙습니다.
+
+### 노드 다운 알림 시연
+
+1. 서버 Grafana "학습 GPU" row에 값이 나오고, Prometheus Targets에서 `gpu-node`가 UP인지 확인 (`kubectl port-forward svc/mini-mes-prometheus 19090:9090`)
+2. 집 PC를 끕니다 (빠르게 하려면 WSL에서 `docker compose -f infra/gpu-node/docker-compose.yaml stop`)
+3. 다음 수집(15초 이내)부터 `up{job="gpu-node"} = 0` → 규칙 평가(30초 간격)에서 Pending → 2분 지속 후 Firing → 그룹 대기 30초 뒤 Discord에 `🔴 GPU 노드 다운 · home-pc-rtx3050` (끈 뒤 약 3~3.5분)
+4. 다시 켜면 (Windows 부팅 후 WSL을 한 번 시작해야 exporter 컨테이너가 뜸) 수집이 돌아오고 `✅ 해소 · GPU 노드 다운` 알림
+5. 꺼 둔 상태가 길어지면 4시간마다 재발송됩니다. 계획된 종료라면 Grafana Alerting → Silences에서 `alertname="GPU 노드 다운"`을 기간 지정으로 묶습니다.
+
+**사전 검증 (2026-12-08, WSL Docker 일회용 스택):** 실제 집 PC·Cloudflare 없이 Grafana 11.3.0 + Prometheus v2.55.1 + 가짜 exporter(헤더 검사, 값·다운 조절) + 가짜 Discord 웹훅으로 차트가 렌더링한 설정 그대로 확인했습니다.
+- 서비스 토큰 헤더 2개가 Secret 파일에서 읽혀 전달되고, `{job="gpu-node", instance="home-pc-rtx3050"}`으로 저장됨. Secret이 없으면 Prometheus는 정상 기동하고 `gpu-node`만 down
+- 규칙 6개 프로비저닝, "학습 GPU" row 4개 패널이 Grafana 데이터소스로 값 반환·렌더링 (전력은 소비 전력 실선 + 한도 점선)
+- 온도 80°C 유지 → `🔴 GPU 온도 위험 · home-pc-rtx3050` / "GPU 온도 80°C (75°C 초과 5분 지속)" 발송
+- exporter 503 → 3분 30초 안에 `🔴 GPU 노드 다운 · home-pc-rtx3050` 발송. 같은 스택에서 api·워커가 없어 기존 "수집 대상 다운"도 울렸지만 `gpu-node`는 그 규칙에 들어가지 않음(별도 규칙만)
+- 복구하면 `✅ 해소 · GPU 노드 다운 · home-pc-rtx3050` (복구 후 4분 30초 안에 — 그룹 간격 5분 때문에 발생 알림보다 늦음)
+- 실제 서버·Cloudflare Access·Discord 채널로의 시연은 서버 배포 후 (아래 검증 기록에 추가 예정)
+
+
+### 트러블슈팅 (`gpu-fleet-ops`에서 옮김)
+
+| 문제 | 원인 | 조치 |
+|---|---|---|
+| Docker 컨테이너가 GPU를 인식하지 못함 | WSL에 **NVIDIA Container Toolkit**이 없음 (Windows 드라이버만으로는 WSL 안 `nvidia-smi`만 되고, 컨테이너에는 GPU가 전달되지 않음) | WSL Ubuntu에 `nvidia-container-toolkit` 설치 → `sudo nvidia-ctk runtime configure --runtime=docker` → `sudo systemctl restart docker`. `docker run --rm --gpus all ubuntu nvidia-smi`로 확인 |
+| **WSL 디스크 용량 부족** | Docker build cache가 14GB 이상 쌓임. WSL 가상 디스크(`ext4.vhdx`)는 안에서 지워도 자동으로 줄지 않음 | `docker system prune -a --volumes`로 정리(볼륨까지 지우므로 compose DB·모델 볼륨이 있으면 `--volumes` 빼고 실행) → `wsl --shutdown` 후 diskpart로 vhdx 압축(`select vdisk file=<경로>\ext4.vhdx` → `attach vdisk readonly` → `compact vdisk` → `detach vdisk`)해 Windows 디스크 공간까지 회수 |
+| **3000번 포트 충돌** | `gpu-fleet-ops`의 로컬 Grafana와 다른 로컬 프로젝트(Next.js)가 둘 다 3000번 사용. 당시엔 컨테이너를 번갈아 `docker start/stop`으로 임시 해결 | 통합 후 집 PC에서 GPU용 Grafana는 없어지고(서버 Grafana 사용) exporter는 9835만 씁니다. 다만 mini-mes 로컬 compose Grafana도 `3000:3000`이라 같은 충돌이 날 수 있습니다 → compose를 고치지 않고 `docker-compose.override.yml`에 `services: grafana: ports: !override ["3001:3000"]`로 호스트 포트만 바꿈 (`!override`가 없으면 포트 목록이 합쳐져 3000도 그대로 열림). k3d 검증 port-forward는 13000 |
+
+### 한계
+
+- 집 PC가 꺼져 있는 동안은 GPU 메트릭이 없고, 노드 다운 알림은 Silence로 묶지 않으면 4시간마다 반복됩니다.
+- Windows 재부팅 후 WSL이 시작되기 전까지는 exporter가 뜨지 않습니다 (`.wslconfig` 유휴 종료는 꺼 둠). 노드 다운 알림이 이 상황을 알려 줍니다.
+- 노드가 꺼지면 온도 데이터도 사라져 "GPU 온도 위험"이 발생 중이었다면 해소(`✅ 해소 · GPU 온도 위험`)로 바뀝니다 (데이터 없음 = OK). 실제로 식은 것과 구분하려면 같은 시각의 "GPU 노드 다운"을 함께 봅니다 (사전 검증에서 확인).
+- 수집 경로가 Cloudflare에 의존합니다. Cloudflare 장애도 "GPU 노드 다운"으로 보입니다 (원인 구분은 Prometheus Targets의 오류 메시지로).
+- exporter는 nvidia-smi를 실행하는 1.x를 고정했습니다. 2.x는 기본 수집 방식이 NVML로 바뀌어, 올릴 때 메트릭을 다시 확인해야 합니다.
 
 ## 검증 기록
 
@@ -157,6 +245,7 @@ PC (WSL2 · Docker)                                                        ↓
 | 2026-10-13 | Oracle Cloud 서버 | `deploy.sh sha-6aa0eb5` (적재 스크립트 테이블 생성 수정 반영) | revision 4 deployed, api·워커·시뮬레이터 새 이미지, 훅 Job은 `--if-empty`로 건너뛰어 재생 유지(1,085행 중 57행 도착), 공개 경로 200·잠금 경로 401 |
 | 2026-10-06 | Oracle Cloud ap-osaka-1 | 카드 청구 문의로 Usage·Budget·Invoice API 읽기 전용 조회 → 할당량 정책에 쓰지 않는 유료 서비스 64개 0 추가 | 10-02~10-05 사용량은 A1 1 OCPU·6GB 상시, 무료 블록 볼륨, 아웃바운드 하루 0.02~0.04로 비용 전부 0 (청구 통화 SGD), 예산 실제·예상 지출 0, 인보이스 0건. 정책 ACTIVE(문장 73개), 적용 후 plan 변경 없음, 서버 /chat 200 |
 
+| 2026-12-08 | WSL Docker 일회용 스택 (Grafana 11.3.0, Prometheus v2.55.1), 차트 0.14.2 렌더링 결과 | 학습 GPU 수집·대시보드·알림 (가짜 exporter·웹훅) | 헤더 인증 수집 up, Secret 없을 때 해당 job만 down, 패널 4개 값·렌더링, GPU 온도 위험·GPU 노드 다운 Discord 형식 발송, 복구 후 해소 알림(`✅ 해소 · GPU 노드 다운 · home-pc-rtx3050`, 복구 후 4분 30초 안에) |
 | 2026-12-04 | k3d (k3s v1.36.4), 차트 0.13.0 | `rag.enabled=true`로 설치(로컬 api 이미지, 모니터링·이상탐지 워커 끔) → int8 모델 `kubectl cp` → 적재 → 이미지 교체 `helm upgrade` → api 재시작 | 훅이 문서 28·조각 157 적재, 모델 전 `/rag/search` 503, 임베딩 157개 9.6초 후 검색 정상(`ACT-SC-TTP` 1위), 업그레이드·재시작 후 적재 "그대로 28·새 임베딩 0", 모델 PVC 유지, api 파드 메모리 494MiB(최대 599MiB, 적재 포함) |
 
 **아직 확인하지 못한 것**
