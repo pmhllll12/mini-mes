@@ -1,0 +1,25 @@
+# 학습용 집 PC(WSL2, RTX 3050)의 GPU 메트릭 exporter
+# OCI K3s의 Prometheus가 Cloudflare Tunnel(gpu-exporter.pmhllll12.cloud)을 거쳐 수집한다 — README.md
+#
+# 실행 (WSL Ubuntu 안에서): docker compose -f infra/gpu-node/docker-compose.yaml up -d
+# 필요: NVIDIA Container Toolkit (README "준비"), 확인: curl -s localhost:9835/metrics | grep nvidia_smi_temperature_gpu
+name: gpu-node
+
+services:
+  gpu-exporter:
+    # 1.x는 컨테이너 안에서 nvidia-smi를 실행해 수집 (gpu-fleet-ops에서 이 PC로 동작 확인한 버전)
+    # 2.x는 기본 수집 방식이 NVML로 바뀐 breaking change — 올릴 때는 메트릭 이름·대시보드를 다시 확인
+    image: utkuozdemir/nvidia_gpu_exporter:1.2.1
+    container_name: gpu-node-exporter
+    restart: unless-stopped
+    # 127.0.0.1에만 바인딩 — 같은 PC의 cloudflared(Windows 서비스)만 닿고, 공유기 LAN에는 열지 않는다
+    # (WSL2 localhost 전달로 Windows의 localhost:9835가 이 포트로 연결됨)
+    ports:
+      - "127.0.0.1:9835:9835"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
