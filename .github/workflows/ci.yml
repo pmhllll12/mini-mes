@@ -113,6 +113,46 @@ jobs:
         run: pytest -v
         working-directory: vision-worker
 
+  # MCP 서버 - mcp는 API 요구사항(uvicorn 고정)과 충돌해 requirements-mcp.txt로 따로 설치.
+  # conftest는 main.py 전체(API 의존성)를 불러오므로 --noconftest (도구가 읽기 전용이라 정리할 행이 없음)
+  mcp-test:
+    runs-on: ubuntu-24.04
+
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg16-trixie
+        env:
+          POSTGRES_DB: mini_mes
+          POSTGRES_USER: mes_user
+          POSTGRES_PASSWORD: mes_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mes_user -d mini_mes"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://mes_user:mes_password@localhost:5432/mini_mes
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r api/requirements-mcp.txt pytest==8.3.3
+
+      - name: Load DB schema
+        run: PGPASSWORD=mes_password psql -h localhost -U mes_user -d mini_mes -f db/schema.sql
+
+      - name: MCP server tests (tool list, calls over MCP, read-only transaction)
+        run: pytest -v --noconftest tests/test_mcp_server.py
+        working-directory: api
+
   chart:
     runs-on: ubuntu-24.04
     steps:

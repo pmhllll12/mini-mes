@@ -1,0 +1,8 @@
+# MCP 서버(mcp_server.py) 전용 - API 이미지와 따로 설치한다
+# mcp는 uvicorn>=0.31.1을 요구해 requirements.txt(uvicorn 0.30.6 고정)와 함께 설치되지 않는다.
+# nlq_tools.py가 쓰는 것만 같은 버전으로 둔다
+fastapi==0.141.1
+sqlalchemy==2.0.35
+psycopg2-binary==2.9.9
+pydantic==2.13.5
+mcp==2.3.0

@@ -201,6 +201,57 @@ KAMP 정밀가공 품질보증 데이터셋(설비 테이블과 별도 도메인
 | 효과크기 부호 때문에 순위를 잘못 매기고(-1.911보다 +1.121을 1위로), d를 원래 단위 차이("1.121 단위 더 높음")로 설명 | 결과에 `차이_순위`, `불합격_쪽_값`(높음/낮음), `차이_크기_표준편차_배수`(절댓값)를 따로 둠 → 맞게 답함 |
 | 재생 중 원본 날짜(아직 도착 전)를 물으면 "수집되지 않았을 수 있다"고 얼버무림 | `재생_중_아직_도착하지_않은_건수` 추가 → "8월 23일 데이터만 보인다"로 답함 (재생 중이라는 이유까지는 말하지 않음) |
 
+## MCP 서버 (12-09, 외부 에이전트에서 같은 도구 호출)
+
+`/query`는 mini-mes 안의 LLM 어댑터가 도구를 고릅니다. `api/mcp_server.py`는 **같은 도구 8개를 MCP(Model Context Protocol)로 노출**해,
+Claude Desktop·Claude Code 같은 외부 에이전트가 mini-mes를 직접 조회하게 합니다.
+
+```
+Claude Desktop / Claude Code ─(MCP, stdio)─→ mcp_server.py ─→ nlq_tools.execute_tool ─→ Postgres (읽기 전용 트랜잭션)
+POST /query ─→ Gemini·Claude·OpenAI 호환 어댑터 ─────────────────↗ (같은 도구 정의·검증·계산 코드)
+```
+
+- **도구를 새로 만들지 않음:** `TOOL_SPECS`(이름·설명·JSON Schema)와 `execute_tool`(인자 검증·실행·KST 변환)을 그대로 씁니다. `/query`와 MCP의 결과가 항상 같습니다.
+- **DB 수준 읽기 전용:** 도구 호출마다 `SET TRANSACTION READ ONLY` 트랜잭션에서 실행하고 끝나면 롤백합니다. 도구 코드에 쓰기가 섞여도 Postgres가 거부합니다(테스트로 확인). 도구에는 MCP `readOnlyHint` 표시도 붙입니다.
+- **오류 처리:** 잘못된 인자는 `/query`와 같은 메시지(예: 등록된 설비 목록)를 `isError` 결과로 돌려줘 에이전트가 고치게 하고, 그 밖의 예외는 SQL·경로 같은 내부 정보를 숨깁니다.
+- **stdio 전송:** 클라이언트가 스크립트를 하위 프로세스로 실행합니다. 포트를 열지 않으므로 공개 서버의 인증·남용 방지 설정과 무관합니다. 원격(HTTP) 노출은 인증을 붙인 뒤의 과제로 남깁니다.
+- **의존성 분리:** `mcp` 패키지가 `uvicorn>=0.31.1`을 요구해 API 요구사항(0.30.6 고정)과 충돌하므로 `api/requirements-mcp.txt`로 따로 설치합니다. API 이미지는 그대로입니다.
+
+**실행**
+
+```bash
+python3.12 -m venv .venv-mcp
+.venv-mcp/bin/pip install -r api/requirements-mcp.txt
+docker compose up -d db   # 로컬 DB (호스트 5432)
+```
+
+Claude Code (WSL 등, 저장소 루트에서):
+
+```bash
+claude mcp add mini-mes \
+  -e DATABASE_URL=postgresql://mes_user:mes_password@localhost:5432/mini_mes \
+  -- "$PWD/.venv-mcp/bin/python" "$PWD/api/mcp_server.py"
+```
+
+Claude Desktop (`claude_desktop_config.json`, 경로는 자기 환경에 맞게):
+
+```json
+{
+  "mcpServers": {
+    "mini-mes": {
+      "command": "/home/<user>/projects/mini-mes/.venv-mcp/bin/python",
+      "args": ["/home/<user>/projects/mini-mes/api/mcp_server.py"],
+      "env": { "DATABASE_URL": "postgresql://mes_user:mes_password@localhost:5432/mini_mes" }
+    }
+  }
+}
+```
+
+Windows의 Claude Desktop에서 WSL 안의 저장소를 쓰려면 `"command": "wsl.exe"`, `"args": ["-e", "env", "DATABASE_URL=...", "<python 경로>", "<mcp_server.py 경로>"]` 형태로 실행합니다.
+
+**테스트:** `api/tests/test_mcp_server.py` — 실제 MCP 클라이언트를 서버에 프로세스 안에서 연결해 도구 목록(= `/query` 도구, 전부 읽기 전용 표시)·실제 DB 조회·잘못된 인자 오류·없는 도구·쓰기 거부를 확인합니다. CI `mcp-test` 작업이 `requirements-mcp.txt`만 설치해 실행합니다.
+stdio로 띄운 실제 프로세스에 연결해 도구 8개 목록과 `list_equipment` 호출도 확인했습니다 (12-09, 로컬 Postgres 16).
+
 ## 한계와 다음 단계
 
 - 질문 13개(Gemini)만 평가했고 여러 날에 나눠 실행했습니다. Claude는 미검증입니다.
