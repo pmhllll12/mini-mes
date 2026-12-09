@@ -60,6 +60,8 @@ Docker Compose → K3s/Helm → Terraform → CI/CD 순으로 인프라를 단�
 | GET | `/rag/search?q=&k=&product_type=&defect_class=&doc_type=` | RAG 문서 검색: 가상 작업표준서·조치 기준·원인분석 보고서의 절(`##`) 단위 조각을 의미 검색, 문서 번호(`doc_id`)·절 제목·유사도 반환 |
 | POST | `/query` | 자연어 질의 — LLM이 읽기 전용 도구를 호출해 답변 + 근거(호출한 도구·인자·결과) 반환 (API 키 필요) |
 
+자연어 질의 도구 8개는 **MCP 서버**(`api/mcp_server.py`, stdio)로도 노출해 Claude Desktop·Claude Code 같은 외부 에이전트가 직접 호출할 수 있습니다. 도구 정의·검증 코드는 `/query`와 같고, 호출마다 DB 읽기 전용 트랜잭션에서 실행합니다. 설치·클라이언트 설정은 [docs/nlq.md](docs/nlq.md) "MCP 서버" 절.
+
 ## 설비 status 규칙
 
 생산실적 수신 시 `qty_good+qty_defect`가 0보다 크면 `running`, 0이면 `stopped`로 갱신하며, 마지막 생산실적 이후 5분 이상 새 데이터가 없으면 조회 시점에 `stopped`로 표시한다 (한 번도 생산실적이 없었던 설비는 시드 상태인 `idle`을 유지).
@@ -443,6 +445,7 @@ curl -X POST http://localhost:8001/query -H 'Content-Type: application/json' \
 - `test`: 의존성 설치 → 코드 문법 검사(ruff) → API 테스트(pytest). 테스트는 Postgres 서비스 컨테이너에 `db/schema.sql`을 적용한 뒤 그 위에서 동작합니다.
 - `anomaly-worker-test`: ruff(`anomaly-worker`, `evaluate`) → 워커 단위 테스트(특징 추출, 점수·threshold 계산, 모델 저장/로드, 모델 없음 처리) → 평가 지표(precision/recall/F1) 단위 테스트. DB 없이 실행됩니다.
 - `vision-worker-test`: ruff → vision-worker 테스트(전처리·후처리, 판정 기록·품질 이벤트 연결·오류 처리·모델 없는 종류 보류, 메트릭). ONNX 모델 없이 가짜 판정기로 돌고, 판정 흐름 테스트를 위해 Postgres 서비스 컨테이너를 씁니다.
+- `mcp-test`: `api/requirements-mcp.txt`만 설치(API 요구사항과 uvicorn 버전 충돌) → MCP 서버 테스트(도구 목록·실제 DB 조회·오류·읽기 전용 트랜잭션). Postgres 서비스 컨테이너 사용.
 - `chart`: 차트 복사본(`files/schema.sql`, `files/grafana-dashboard.json`, `files/grafana-alerting.yml` 등)이 원본과 같은지 diff로 검사 → `helm lint` → `helm template`(모니터링·워커 켬/끔, 비전 워커 켬, 학습 GPU 수집 인증 방식별).
 - `docker-build`: 위 작업들이 통과하면 API·anomaly-worker·vision-worker 이미지를 빌드합니다.
 
