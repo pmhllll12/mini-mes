@@ -4,6 +4,7 @@
   python play.py                                  # 기준 전략 3개를 연습용 시드 30개로 비교
   python play.py --strategy condition --seed 7 --verbose
   python play.py --log-dir logs                   # 날짜별 관측·결정·결과를 JSON으로 저장 (재생 화면용)
+  python play.py --strategy single --seed 1 --log-dir logs   # LLM 에이전트 (Claude 구독 사용량을 씀, 하루 1회 이상 호출)
 
 연습용(dev)과 최종 평가용(test) 시드를 나눈다. 전략을 고치는 동안에는 dev만 쓰고 test는 마지막에 한 번만 쓴다.
 """
@@ -12,6 +13,8 @@ import json
 from pathlib import Path
 from statistics import mean, stdev
 
+from agents import AGENTS
+from claude_cli import ClaudeCLI
 from engine import FactoryGame
 from strategies import STRATEGIES
 
@@ -20,13 +23,22 @@ SEED_SETS = {"dev": range(1, 31), "test": range(1001, 1031)}
 
 def play(strategy, seed: int) -> dict:
     game, days = FactoryGame(seed), []
-    rules = game.rules()
+    rules, is_llm = game.rules(), hasattr(strategy, "record")
     while not game.done:
         obs = game.observe()
-        decision = strategy.decide(obs, rules)
+        if is_llm:
+            decision = strategy.decide(obs, rules, game.validate)
+        else:
+            decision = strategy.decide(obs, rules)
         result = game.step(decision)
         days.append({"observation": obs, "decision": decision.__dict__, "result": result})
-    return {"strategy": strategy.name, "rules": rules, "days": days, "summary": game.summary()}
+        if is_llm:
+            days[-1]["analysis"] = strategy.last_analysis
+            strategy.record(obs, decision, result)
+    run = {"strategy": strategy.name, "rules": rules, "days": days, "summary": game.summary()}
+    if is_llm:
+        run["llm"] = strategy.stats()
+    return run
 
 
 def compare(runs: dict) -> list:
@@ -52,16 +64,23 @@ def compare(runs: dict) -> list:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--strategy", choices=["all", *STRATEGIES], default="all")
+    parser.add_argument("--strategy", choices=["all", *STRATEGIES, *AGENTS], default="all",
+                        help="all은 LLM 없는 기준 전략만")
     parser.add_argument("--seeds", choices=list(SEED_SETS), default="dev")
     parser.add_argument("--seed", type=int, help="시드 하나만 실행")
     parser.add_argument("--log-dir", type=Path)
+    parser.add_argument("--model", default="claude-sonnet-5-5", help="LLM 에이전트가 쓸 모델")
+    parser.add_argument("--effort", default="medium")
     parser.add_argument("--verbose", action="store_true", help="날짜별 진행을 출력")
     args = parser.parse_args()
 
     seeds = [args.seed] if args.seed is not None else SEED_SETS[args.seeds]
     names = list(STRATEGIES) if args.strategy == "all" else [args.strategy]
-    runs = {name: [play(STRATEGIES[name](), seed) for seed in seeds] for name in names}
+    if args.strategy in AGENTS:
+        llm = ClaudeCLI(args.model, args.effort, Path(__file__).parent / "logs" / "cache")
+        runs = {args.strategy: [play(AGENTS[args.strategy](llm, lambda t: print(t, flush=True)), s) for s in seeds]}
+    else:
+        runs = {name: [play(STRATEGIES[name](), seed) for seed in seeds] for name in names}
 
     for name, games in runs.items():
         for game in games:
@@ -69,6 +88,8 @@ def main() -> None:
                 args.log_dir.mkdir(parents=True, exist_ok=True)
                 path = args.log_dir / f"{name}-{game['summary']['seed']}.json"
                 path.write_text(json.dumps(game, ensure_ascii=False, indent=1), encoding="utf-8")
+            if "llm" in game:
+                print(f"[{name}] 시드 {game['summary']['seed']} {args.model}/{args.effort}: {game['llm']}")
             if args.verbose:
                 print(f"\n[{name}] 시드 {game['summary']['seed']}")
                 for d in game["days"]:

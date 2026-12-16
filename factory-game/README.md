@@ -7,7 +7,7 @@
 
 ## 실행
 
-Python 3.12 표준 라이브러리만 씁니다.
+Python 3.12 표준 라이브러리만 씁니다 (AI 에이전트는 Claude Code CLI도 필요).
 
 ```bash
 cd factory-game
@@ -50,8 +50,30 @@ pytest                                           # 테스트
 
 `condition`의 정비·검사 기준은 연습용 시드에서 고른 값이라 이 점수는 낙관적일 수 있습니다. 최종 비교는 평가용 시드로 합니다.
 
+## AI 에이전트
+
+```bash
+python play.py --strategy single --seed 1 --log-dir logs   # Claude Code 로그인 필요, 구독 사용량을 씀
+```
+
+- `single`: 에이전트 하나가 매일 공장 상황과 최근 7일 기록을 보고 모든 결정을 내립니다.
+- 관측은 기준 전략과 같습니다. 기준 전략을 맞추며 알게 된 정비 기준값은 프롬프트에 넣지 않았습니다.
+- 규칙에 어긋난 결정은 이유를 알려 다시 받고, 세 번 모두 틀리면 그날은 쉽니다.
+- `claude -p`로 부르고 응답을 `logs/cache/`에 저장해, 끊긴 게임은 받은 날 다음부터 이어집니다.
+
+**시험 실행 1판 (2026-12-16, 시드 1, claude-sonnet-5-5, effort medium)**
+
+| 전략 | 이익 | 늦은 주문 | 고장 | 출하된 불량 |
+|---|---|---|---|---|
+| `single` | 576만 원 | 8건 | 3회 | 29개 |
+| `condition` | 944만 원 | 2건 | 2회 | 117개 |
+
+30번 호출에 6분 41초, API 정가 환산 $0.89가 들었고 규칙에 어긋난 결정은 없었습니다. 한 판이라 우열을 판단할 수는 없습니다.
+
 ## 파일
 
 - `engine.py`: 게임 규칙. `FactoryGame(seed)` → `observe()` → `step(Decision)` → `summary()`
 - `strategies.py`: 기준 전략. `decide(관측, 공개 규칙)`이 `Decision`을 돌려주면 새 전략을 추가할 수 있습니다
+- `agents.py`: LLM 에이전트 (프롬프트, 재시도, 하루 기록)
+- `claude_cli.py`: `claude -p` 호출, 응답 저장, 사용량 집계
 - `play.py`: 여러 시드로 돌려 비교하고 로그를 저장
