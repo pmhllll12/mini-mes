@@ -10,6 +10,7 @@
 """
 import argparse
 import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from statistics import mean, stdev
 
@@ -33,12 +34,20 @@ def play(strategy, seed: int) -> dict:
         result = game.step(decision)
         days.append({"observation": obs, "decision": decision.__dict__, "result": result})
         if is_llm:
-            days[-1]["analysis"] = strategy.last_analysis
+            days[-1]["analysis"], days[-1]["opinions"] = strategy.last_analysis, strategy.last_opinions
+            days[-1]["enforced_maintenance"] = strategy.last_enforced
             strategy.record(obs, decision, result)
     run = {"strategy": strategy.name, "rules": rules, "days": days, "summary": game.summary()}
     if is_llm:
         run["llm"] = strategy.stats()
     return run
+
+
+def save(game: dict, log_dir) -> None:
+    if log_dir:
+        log_dir.mkdir(parents=True, exist_ok=True)
+        path = log_dir / f"{game['strategy']}-{game['summary']['seed']}.json"
+        path.write_text(json.dumps(game, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 def compare(runs: dict) -> list:
@@ -67,27 +76,32 @@ def main() -> None:
     parser.add_argument("--strategy", choices=["all", *STRATEGIES, *AGENTS], default="all",
                         help="all은 LLM 없는 기준 전략만")
     parser.add_argument("--seeds", choices=list(SEED_SETS), default="dev")
-    parser.add_argument("--seed", type=int, help="시드 하나만 실행")
+    parser.add_argument("--seed", type=int, nargs="+", help="지정한 시드만 실행")
+    parser.add_argument("--workers", type=int, default=1, help="LLM 게임을 동시에 돌리는 수")
     parser.add_argument("--log-dir", type=Path)
     parser.add_argument("--model", default="claude-sonnet-5-5", help="LLM 에이전트가 쓸 모델")
     parser.add_argument("--effort", default="medium")
     parser.add_argument("--verbose", action="store_true", help="날짜별 진행을 출력")
     args = parser.parse_args()
 
-    seeds = [args.seed] if args.seed is not None else SEED_SETS[args.seeds]
+    seeds = args.seed if args.seed else SEED_SETS[args.seeds]
     names = list(STRATEGIES) if args.strategy == "all" else [args.strategy]
     if args.strategy in AGENTS:
         llm = ClaudeCLI(args.model, args.effort, Path(__file__).parent / "logs" / "cache")
-        runs = {args.strategy: [play(AGENTS[args.strategy](llm, lambda t: print(t, flush=True)), s) for s in seeds]}
+
+        def run(seed: int) -> dict:
+            game = play(AGENTS[args.strategy](llm, lambda t: print(f"[시드 {seed}] {t}", flush=True)), seed)
+            save(game, args.log_dir)   # 다른 판이 실패해도 끝난 판은 남긴다
+            return game
+
+        with ThreadPoolExecutor(args.workers) as pool:
+            runs = {args.strategy: list(pool.map(run, seeds))}
     else:
         runs = {name: [play(STRATEGIES[name](), seed) for seed in seeds] for name in names}
 
     for name, games in runs.items():
         for game in games:
-            if args.log_dir:
-                args.log_dir.mkdir(parents=True, exist_ok=True)
-                path = args.log_dir / f"{name}-{game['summary']['seed']}.json"
-                path.write_text(json.dumps(game, ensure_ascii=False, indent=1), encoding="utf-8")
+            save(game, args.log_dir)
             if "llm" in game:
                 print(f"[{name}] 시드 {game['summary']['seed']} {args.model}/{args.effort}: {game['llm']}")
             if args.verbose:
