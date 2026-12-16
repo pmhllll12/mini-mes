@@ -33,7 +33,7 @@ class _Planned:
     def decide(self, obs: dict, rules: dict) -> Decision:
         service = self._pick_service(obs) if obs["days_left"] > NO_SERVICE_LAST_DAYS else ()
         running = [eq for eq, e in obs["equipment"].items() if e["available"] and eq not in service]
-        accepted = self._pick_orders(obs, rules, len(running))
+        accepted = feasible_orders(obs, rules, len(running))
         ids = {o["order_id"] for o in accepted}
         backlog = sum(o["remaining"] for o in obs["open_orders"]) + sum(o["qty"] for o in accepted)
 
@@ -56,23 +56,24 @@ class _Planned:
             note=f"정비 {', '.join(service) or '없음'}, 주문 {len(ids)}/{len(obs['new_orders'])}건 수락",
         )
 
-    def _pick_orders(self, obs: dict, rules: dict, running_today: int) -> list:
-        """비싼 주문부터, 이미 받은 주문까지 모두 납기에 맞출 수 있을 때만 받는다."""
-        cap = rules["capacity_per_day"] * SAFETY
-        committed = [(o["due_day"], o["remaining"]) for o in obs["open_orders"]]
-        accepted = []
-        for order in sorted(obs["new_orders"], key=lambda o: -o["unit_price"]):
-            trial = sorted(committed + [(order["due_day"], order["qty"])])
-            total, ok = 0, True
-            for due, qty in trial:
-                total += qty
-                later_days = due - obs["day"]
-                supply = obs["product_stock"] + cap * (running_today + later_days * len(obs["equipment"]))
-                ok = ok and total <= supply
-            if ok:
-                committed = trial
-                accepted.append(order)
-        return accepted
+
+def feasible_orders(obs: dict, rules: dict, running_today: int) -> list:
+    """납기 계산기: 비싼 주문부터, 이미 받은 주문까지 모두 납기에 맞출 수 있는 주문만 고른다 (설비 능력의 SAFETY만 사용)."""
+    cap = rules["capacity_per_day"] * SAFETY
+    committed = [(o["due_day"], o["remaining"]) for o in obs["open_orders"]]
+    accepted = []
+    for order in sorted(obs["new_orders"], key=lambda o: -o["unit_price"]):
+        trial = sorted(committed + [(order["due_day"], order["qty"])])
+        total, ok = 0, True
+        for due, qty in trial:
+            total += qty
+            later_days = due - obs["day"]
+            supply = obs["product_stock"] + cap * (running_today + later_days * len(obs["equipment"]))
+            ok = ok and total <= supply
+        if ok:
+            committed = trial
+            accepted.append(order)
+    return accepted
 
 
 class Scheduled(_Planned):
