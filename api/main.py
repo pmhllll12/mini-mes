@@ -37,7 +37,7 @@ Base.metadata.create_all(bind=engine)
 
 # metrics 모듈은 import 시점(REGISTRY.register)에 곧바로 DB를 조회하므로,
 # 테이블이 만들어지는 create_all 이후에 import해야 한다.
-from metrics import HTTP_REQUEST_COUNT, HTTP_REQUEST_LATENCY, NLQ_REQUESTS, NLQ_TOOL_CALLS  # noqa: E402
+from metrics import HTTP_REQUEST_COUNT, HTTP_REQUEST_LATENCY, NLQ_REQUESTS, NLQ_TOOL_CALLS, http_labels  # noqa: E402
 
 app = FastAPI(title="mini-mes", version="0.1.0")
 log = logging.getLogger("uvicorn.error")
@@ -49,10 +49,9 @@ async def prometheus_http_middleware(request: Request, call_next):
     response = await call_next(request)
     duration = time.perf_counter() - start
 
-    route = request.scope.get("route")
-    path = route.path if route else request.url.path  # path 템플릿 사용 (라벨 카디널리티 억제)
-    HTTP_REQUEST_COUNT.labels(request.method, path, response.status_code).inc()
-    HTTP_REQUEST_LATENCY.labels(request.method, path).observe(duration)
+    method, path = http_labels(request.scope)
+    HTTP_REQUEST_COUNT.labels(method, path, response.status_code).inc()
+    HTTP_REQUEST_LATENCY.labels(method, path).observe(duration)
     return response
 
 

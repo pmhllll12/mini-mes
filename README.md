@@ -398,7 +398,7 @@ curl -X POST http://localhost:8001/query -H 'Content-Type: application/json' \
   - `mes_equipment_oee`, `mes_equipment_availability`, `mes_equipment_quality_rate` — 설비별, 스크레이프 시점 기준 최근 1시간 집계
   - `mes_defect_qty` — 설비별·불량유형별, 스크레이프 시점 기준 최근 24시간 불량 수량
   - `mes_machining_records{result}`, `mes_machining_fail_rate` — 정밀가공(KAMP) 최근 1시간에 도착한 가공 건수와 불합격률 (재생 적재일 때 의미, 원본 시각 적재면 비어 있음) — Grafana "정밀가공 불합격률", "정밀가공 도착 건수" 패널
-  - `mes_http_requests_total`, `mes_http_request_duration_seconds` — API 요청 수·지연시간 (경로·메서드·상태코드별)
+  - `mes_http_requests_total`, `mes_http_request_duration_seconds` — API 요청 수·지연시간 (경로·메서드·상태코드별). 경로는 라우트 템플릿으로 기록하고, 없는 주소는 `unmatched`, 정적 파일은 `/static` 하나로 묶는다
 - anomaly-worker `:9100/metrics` 노출 메트릭 (Prometheus가 `anomaly-worker:9100`을 스크레이프, 호스트에는 포트를 열지 않음)
   - `mes_anomaly_score` — 설비별, 직전 판정 주기에 판정한 생산실적 중 최대 이상 점수
   - `mes_anomaly_threshold`, `mes_anomaly_model_loaded` — 설비별 모델 threshold, 모델 로드 여부(1/0)
