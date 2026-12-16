@@ -71,6 +71,26 @@ jobs:
         run: pytest -v
         working-directory: evaluate
 
+  # AI 공장장 게임 엔진 - 표준 라이브러리만 사용 (DB·LLM 없음)
+  factory-game-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r anomaly-worker/requirements-dev.txt
+
+      - name: Lint (ruff)
+        run: ruff check factory-game
+
+      - name: Unit tests (game rules, strategies)
+        run: pytest -v
+        working-directory: factory-game
+
   # 비전 검사 워커 - 판정 흐름 테스트(test_worker_db.py)가 Postgres를 쓰므로 DB 서비스 포함. ONNX 모델 없이 실행
   vision-worker-test:
     runs-on: ubuntu-24.04

@@ -15,6 +15,7 @@ docs/.jekyll-cache/
 !*.tfvars.example
 infra/k3s/kubeconfig
 tfplan
+factory-game/logs/
 evaluate/results/*
 !evaluate/results/.gitkeep
 data/raw/*
