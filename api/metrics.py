@@ -6,13 +6,15 @@ Prometheus 메트릭
 - mes_defect_qty: 설비별·불량유형별 최근 DEFECT_WINDOW_HOURS 동안의 불량 수량 (스크레이프 시점에 계산)
 - mes_machining_records / mes_machining_fail_rate: 정밀가공(KAMP) 최근 MACHINING_WINDOW_HOURS 동안 도착한 가공 건수(합격·불합격)와
   불합격률. 원본 시각(2022-08)으로 적재된 상태면 0건이라 불합격률은 내보내지 않는다 - 재생 적재(--replay-start)일 때 의미가 있다
-- mes_http_requests_total / mes_http_request_duration_seconds: API 요청 수·지연시간 (미들웨어에서 직접 기록)
+- mes_http_requests_total / mes_http_request_duration_seconds: API 요청 수·지연시간 (미들웨어에서 직접 기록).
+  라벨은 http_labels로 정해진 값만 쓴다 - 봇이 없는 주소를 두드려도 시계열이 늘지 않는다
 - mes_nlq_requests_total / mes_nlq_tool_calls_total: 자연어 질의 요청 수(제공자·결과별), LLM의 도구 호출 수
 """
 from datetime import datetime, timedelta, timezone
 
 from prometheus_client import Counter, Histogram, REGISTRY
 from prometheus_client.core import GaugeMetricFamily
+from starlette.staticfiles import StaticFiles
 
 import machining_quality_query as mqq
 import models
@@ -36,6 +38,24 @@ NLQ_REQUESTS = Counter(
 NLQ_TOOL_CALLS = Counter(
     "mes_nlq_tool_calls_total", "자연어 질의에서 LLM이 호출한 도구 수", ["provider", "tool", "ok"]
 )
+
+HTTP_METHODS = {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
+
+
+def http_labels(scope) -> tuple[str, str]:
+    """요청 scope(라우팅이 끝난 뒤)를 (method, path) 라벨로 바꾼다. 클라이언트가 보낸 문자열이 라벨이 되지 않게 한다."""
+    method = scope["method"] if scope["method"] in HTTP_METHODS else "OTHER"
+    route = scope.get("route")
+    endpoint = scope.get("endpoint")
+    if route is not None:
+        path = route.path  # 템플릿 (예: /equipment/{equipment_id})
+    elif isinstance(endpoint, StaticFiles):
+        path = "/static"  # 없는 파일 요청도 여기로 온다
+    elif endpoint is not None:
+        path = scope["path"]  # /docs, /openapi.json 등 FastAPI 기본 라우트 - 파라미터가 없어 경로가 고정이다
+    else:
+        path = "unmatched"
+    return method, path
 
 
 class MesMetricsCollector:
