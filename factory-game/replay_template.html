@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI 공장장 게임 재생</title>
+<style>
+:root{--bg:#dfe9ea;--card:#fff;--ink:#14262d;--sub:#4c6068;--line:#c4d2d5;--wall:#2b525e;--dark:#173540;--yellow:#f6bd3a;--ai:#2a78d6;--base:#7d898d;--bad:#c4302b;--good:#0a7040;--warn:#7c5000;--badbg:#fde6e3;--warnbg:#fdf0cc}
+*{box-sizing:border-box;margin:0}
+body{font-family:"Malgun Gothic",system-ui,sans-serif;background:var(--bg);color:var(--ink);font-size:16px;line-height:1.6;word-break:keep-all;overflow-wrap:anywhere}
+main{max-width:1320px;margin:auto;padding:18px 24px 40px;display:grid;gap:18px}
+header{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center}
+h1{font-size:28px;font-weight:800;letter-spacing:-.5px;margin-right:auto}h2{font-size:18px;font-weight:800;margin-bottom:10px}
+select,button{font:inherit;font-weight:700;color:var(--ink);cursor:pointer}
+select{padding:7px 12px;border:2px solid var(--ink);border-radius:8px;background:#fff}
+input[type=checkbox]{width:18px;height:18px;vertical-align:-3px;accent-color:var(--ink)}
+:focus-visible{outline:3px solid var(--ai);outline-offset:2px}
+.hud{background:var(--dark);color:#fff;border-radius:14px;padding:18px 22px;display:grid;grid-template-columns:auto 1fr;gap:16px 30px;align-items:center}
+.day{font-size:40px;line-height:1.1;font-weight:800;color:var(--yellow);min-width:130px;font-variant-numeric:tabular-nums}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}.simple .stats{grid-template-columns:repeat(3,1fr)}
+.stats span,.stats small{display:block;color:#bcd0d5;font-size:14px}.stats b{font-size:27px;line-height:1.35;font-variant-numeric:tabular-nums}
+.ctl{display:flex;flex-wrap:wrap;gap:10px}
+.ctl button{padding:8px 16px;border:0;border-radius:9px;background:#e6eff1;box-shadow:0 4px 0 #8ba3aa}
+.ctl button.main{background:var(--yellow);box-shadow:0 4px 0 #a87508;min-width:92px}
+.ctl button:hover{filter:brightness(1.07)}.ctl button:active{transform:translateY(3px);box-shadow:0 1px 0 #8ba3aa}.ctl button:disabled{opacity:.4;cursor:default;transform:none}
+.days{display:grid;grid-template-columns:repeat(30,1fr);gap:4px}
+.days button{height:30px;min-width:0;padding:0;border:0;border-radius:5px;background:#315865;color:#c5d7db;font-size:12px;font-weight:400}
+.days .past{background:#7fa9b4;color:var(--ink)}.days .broke{background:#ffb3ab;color:#7d130f;font-weight:700}.days .now{background:var(--yellow);color:var(--ink);font-weight:800;box-shadow:0 0 0 2px #fff}
+.card{background:var(--card);border-radius:14px;padding:18px 20px;min-width:0}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:18px}.three{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+#machines{gap:0;border-radius:14px;overflow:hidden;background:#fff}
+.mach{min-width:0;display:flex;flex-direction:column}.mach+.mach .plate{border-left:1px solid var(--line)}.mach>svg{display:block;width:100%;height:auto}
+.plate{padding:12px 20px 16px;flex:1}.mach h2{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;margin-bottom:4px}.mach.bad .plate{background:var(--badbg)}
+.tag{font-size:14px;font-weight:700;padding:2px 10px;border-radius:5px;background:#dff3e6;color:var(--good);white-space:nowrap}
+.tag.bad{background:var(--bad);color:#fff}.tag.warn{background:var(--warnbg);color:var(--warn)}
+dl{display:grid;grid-template-columns:auto 1fr;gap:3px 16px}dt{color:var(--sub)}dd{text-align:right;font-variant-numeric:tabular-nums}.left dd{text-align:left}
+ul{list-style:none;padding:0}li{padding:3px 0}.bad-t{color:var(--bad);font-weight:700}.good-t{color:var(--good)}
+.note{font-size:19px;line-height:1.55;margin-bottom:10px}#result .note{font-size:24px;font-weight:800}
+.talk{display:grid;grid-template-columns:72px 1fr;gap:18px;align-items:start}.talk>svg{width:72px;height:72px;display:block}
+.bubble{position:relative;background:#eaf2f3;border-radius:12px;padding:14px 18px;min-width:0}.bubble:before{content:"";position:absolute;left:-11px;top:24px;border:6px solid transparent;border-right-color:#eaf2f3;border-left:0;border-right-width:12px}
+.bubble .note:last-child{margin:0}
+.op{display:grid;grid-template-columns:52px 1fr;gap:14px;align-items:start}.op>svg{width:52px;height:52px}.op h2{margin-bottom:4px}.op p{font-size:15px}.simple .op p{font-size:16px}.must{font-weight:700;color:var(--bad)}
+details{margin-top:10px}summary{cursor:pointer;color:var(--sub)}details p{margin-top:8px;font-size:15px}
+.legend{display:flex;gap:20px;font-size:14px;color:var(--sub);flex-wrap:wrap}.legend i{display:inline-block;width:20px;border-top:3px solid var(--ai);vertical-align:middle;margin-right:6px}.legend i.b{border-color:var(--base);border-top-style:dashed}
+.chart{position:relative}.chart svg{display:block;width:100%;height:230px}.chart text{font-size:13px;fill:var(--sub)}
+.tip{position:absolute;top:4px;pointer-events:none;background:var(--ink);color:#fff;font-size:14px;padding:6px 10px;border-radius:6px;white-space:nowrap}
+.foot{color:var(--sub);font-size:14px}
+[hidden],.simple .more,body:not(.simple) .less{display:none!important}
+.spin{transform-box:fill-box;transform-origin:center;animation:spin 3s linear infinite}
+.belt{animation:belt .8s linear infinite}.box{animation:box 4s linear infinite}
+.smoke{transform-box:fill-box;transform-origin:center;animation:smoke 2.4s ease-out infinite}.blink{animation:blink 1s steps(2,jump-none) infinite}
+.wrench{transform-box:fill-box;transform-origin:0% 100%;animation:wrench .9s ease-in-out infinite alternate}
+@keyframes spin{to{transform:rotate(360deg)}}@keyframes belt{to{stroke-dashoffset:-20}}@keyframes box{from{transform:translateX(0)}to{transform:translateX(180px)}}
+@keyframes smoke{from{transform:translateY(10px) scale(.5);opacity:.9}to{transform:translateY(-34px) scale(1.5);opacity:0}}@keyframes blink{from{opacity:1}to{opacity:.3}}@keyframes wrench{from{transform:rotate(-14deg)}to{transform:rotate(22deg)}}
+@media(prefers-reduced-motion:reduce){.spin,.belt,.box,.smoke,.blink,.wrench{animation:none}}
+@media(max-width:860px){main{padding:14px}.two,.three,.hud{grid-template-columns:minmax(0,1fr)}.stats,.simple .stats{grid-template-columns:1fr 1fr}.days{grid-template-columns:repeat(10,1fr)}.mach+.mach .plate{border-left:0}}
+</style></head><body class="simple"><main>
+<header><h1>AI 공장장 게임</h1><label>운영 방식 <select id="strategy"></select></label><label class="more">시드 <select id="seed"></select></label><label><input type="checkbox" id="detail"> 자세히 보기</label></header>
+<section class="hud"><div class="day" id="day"></div><div class="stats" id="stats"></div>
+<div class="ctl"><button class="main" id="play">재생</button><button id="prev">이전 날</button><button id="next">다음 날</button><button id="jump">다음 고장</button></div><div class="days" id="days"></div></section>
+<div class="three" id="machines"></div>
+<div class="two"><section class="card"><h2>오늘의 결정</h2><div id="decision"></div></section><section class="card"><h2>하루 결과</h2><div id="result"></div></section></div>
+<section class="card"><h2>하루를 마친 뒤의 현금 (만 원)</h2><div class="legend" id="legend"></div><div class="chart" id="chart"></div></section>
+<section id="opwrap"><h2>담당별 의견</h2><div class="three" id="opinions"></div></section>
+<p class="foot">단가, 비용, 고장 확률은 모두 가상 값입니다. <span class="more">진동, 사이클타임, 발견 불량은 전날까지의 마지막 측정값이며, 실제 마모도는 AI에게도 보이지 않습니다. </span>키보드: ← → 하루 이동, 스페이스 재생.</p>
+</main>
+<script id="data" type="application/json">__RUNS__</script>
+<script>
+const RUNS=JSON.parse(document.getElementById('data').textContent),$=id=>document.getElementById(id);
+const SIMPLE={condition:'1. 정해진 규칙 (AI 없음)',single:'2. AI 하나',team2:'3. AI 팀'};
+const NAME={condition:'1. 정해진 규칙 (AI 없음)',single:'2. AI 하나',team:'3. AI 팀 1차',team2:'4. AI 팀 2차 (협업 규칙 추가)',scheduled:'10일마다 정비 (AI 없음)',max_run:'무조건 최대 생산 (AI 없음)'};
+const ORDER=['condition','single','team','team2','scheduled','max_run'];
+const INSPECT={none:'검사 없음',sample:'20% 검사',full:'전부 검사'},ROLE={production:'생산 담당',quality:'품질 담당',maintenance:'설비 담당'};
+const MONEY={revenue:'매출',material:'자재',processing:'가공비',inspection:'검사비',maintenance:'정비비',repair:'고장 수리비',claims:'불량 클레임',late_penalty:'납기 위약금',holding:'보관비',fixed:'고정비'};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const man=n=>Math.round(n/1e4).toLocaleString('ko-KR'),signed=n=>(Math.round(n/1e4)>0?'+':'')+man(n)+'만 원';
+const unit=id=>Number(id.split('-')[1])+'호기',detail=()=>$('detail').checked,name=s=>(!detail()&&SIMPLE[s])||NAME[s]||s;
+// 간단히 볼 때는 권고의 첫 문장만 보여 준다
+const first=s=>String(s??'').split(/(?<=[가-힣][.!])\s/)[0];
+let run,base,day=1,timer=null;
+const events=(r,n,type)=>r.days.slice(0,n).reduce((a,d)=>a+d.result.events.filter(e=>e.type===type).length,0);
+const strategies=[...new Set(RUNS.map(r=>r.strategy))].sort((a,b)=>(ORDER.indexOf(a)+99)%99-(ORDER.indexOf(b)+99)%99);
+// 간단히 볼 때는 모든 방식에 기록이 있는 시드 1로만 비교한다
+function mode(){
+  const old=$('strategy').value,list=strategies.filter(s=>detail()||SIMPLE[s]&&RUNS.some(r=>r.strategy===s&&r.summary.seed===1));
+  if(!list.length){$('detail').checked=true;return mode()}
+  document.body.classList.toggle('simple',!detail());
+  $('strategy').innerHTML=list.map(s=>`<option value="${esc(s)}">${esc(name(s))}</option>`).join('');
+  $('strategy').value=list.includes(old)?old:list.includes('team2')?'team2':list[0];
+  if(!detail())$('seed').innerHTML='<option>1</option>';
+}
+mode();
+
+function pick(){
+  const s=$('strategy').value,seeds=RUNS.filter(r=>r.strategy===s).map(r=>r.summary.seed).sort((a,b)=>a-b),old=Number($('seed').value);
+  $('seed').innerHTML=seeds.map(x=>`<option>${x}</option>`).join('');
+  if(seeds.includes(old))$('seed').value=old;else if(!detail())$('seed').value=1;
+  run=RUNS.find(r=>r.strategy===s&&r.summary.seed===Number($('seed').value));
+  base=s==='condition'?null:RUNS.find(r=>r.strategy==='condition'&&r.summary.seed===run.summary.seed);
+  day=Math.min(day,run.days.length);draw();
+}
+function stop(){clearInterval(timer);timer=null;$('play').textContent='재생'}
+function go(n){day=Math.max(1,Math.min(run.days.length,n));if(day===run.days.length)stop();draw()}
+function toggle(){
+  if(timer)return stop();
+  if(day===run.days.length)day=1;
+  draw();$('play').textContent='멈춤';timer=setInterval(()=>go(day+1),2000);
+}
+const nextBreak=()=>run.days.findIndex((d,i)=>i>=day&&d.result.events.some(e=>e.type==='breakdown'))+1;
+
+function draw(){
+  const d=run.days[day-1],o=d.observation,c=d.decision,r=d.result,last=day===run.days.length,s=run.summary;
+  $('day').textContent=`${day}일차`;$('days').innerHTML=run.days.map((x,i)=>{const n=i+1,bk=n<=day&&x.result.events.some(e=>e.type==='breakdown');
+    return `<button tabindex="-1" data-day="${n}" class="${bk?'broke ':n<day?'past ':''}${n===day?'now':''}" aria-label="${n}일차${bk?', 고장':''}">${bk?'✕':n}</button>`}).join('');$('prev').disabled=day===1;$('next').disabled=last;$('jump').disabled=!nextBreak();
+  const b=base&&base.days[day-1],gap=b&&r.cash-b.result.cash;
+  const stat=(k,v,x,cls='')=>`<div class="${cls}"><span>${k}</span><b>${v}</b><small>${x}</small></div>`;
+  $('stats').innerHTML=
+    (last?stat('최종 이익',man(s.profit)+'만 원',base?`규칙 ${man(base.summary.profit)}만 원`:`마감 현금 ${man(r.cash)}만 원`)
+         :stat('현금',man(r.cash)+'만 원',b?`규칙보다 ${signed(gap)}`:'하루를 마친 뒤'))+
+    stat('오늘 손익',signed(r.day_profit),`생산 ${Object.values(r.produced).reduce((a,x)=>a+x,0)}개, 출하 ${r.shipped}개`,'more')+
+    stat('누적 고장',events(run,day,'breakdown')+'회',base?`규칙 ${events(base,day,'breakdown')}회`:'')+
+    stat('누적 늦은 주문',events(run,day,'order_late')+'건',base?`규칙 ${events(base,day,'order_late')}건`:'');
+  $('machines').innerHTML=Object.entries(o.equipment).map(([id,m])=>{
+    const broke=r.events.find(e=>e.type==='breakdown'&&e.equipment_id===id),fixed=c.maintenance.includes(id),p=m.last_report;
+    const [cls,label]=broke?['bad','✕ 오늘 고장']:!m.available?['bad','✕ 수리 중']:fixed?['warn','◆ 정비']:c.production[id]>0?['','● 가동']:['warn','– 쉼'];
+    const state=broke||!m.available?'down':fixed?'fix':c.production[id]>0?'run':'idle';
+    return `<section class="mach ${cls}">${bay(id,state,r.produced[id]??0,m.wear_alarm)}<div class="plate"><h2>${unit(id)} (${esc(id)})<span class="tag ${cls}">${label}</span></h2><p class="less">오늘 ${r.produced[id]??0}개 생산${broke?`, ${broke.back_on_day}일차 복귀`:!m.available?`, ${m.back_on_day}일차 복귀`:''}${m.wear_alarm?'<br><b class="bad-t">열화 경보 켜짐</b>':''}</p><dl class="more">
+    <dt>오늘 생산</dt><dd>${r.produced[id]??0}개 / 계획 ${c.production[id]??0}개</dd>
+    <dt>진동</dt><dd>${p?p.vibration.toFixed(2):'기록 없음'}</dd><dt>사이클타임</dt><dd>${p?p.cycle_time_sec+'초':'기록 없음'}</dd>
+    <dt>발견 불량</dt><dd>${p&&p.inspected?`${p.defects_found}개 / 검사 ${p.inspected}개`:'검사 기록 없음'}</dd>
+    <dt>마지막 정비 후</dt><dd>${m.days_since_service??'-'}일</dd><dt>열화 경보</dt><dd class="${m.wear_alarm?'bad-t':''}">${m.wear_alarm?'켜짐':'꺼짐'}</dd>
+    ${broke||!m.available?`<dt>복귀 예정</dt><dd>${broke?broke.back_on_day:m.back_on_day}일차</dd>`:''}</dl></div></section>`}).join('');
+  $('decision').innerHTML=`<div class="talk">${face(d.analysis!=null&&'#2a78d6')}<div class="bubble">`+(c.note?`<p class="note">${esc(c.note)}</p>`:'')+`<div class="more"><dl class="left">
+    <dt>정비</dt><dd>${c.maintenance.map(unit).join(', ')||'없음'}</dd><dt>검사</dt><dd>${INSPECT[c.inspection]}</dd>
+    <dt>주문 수락</dt><dd>새 주문 ${o.new_orders.length}건 중 ${c.accept_orders.length}건</dd><dt>자재 발주</dt><dd>${c.buy_material.toLocaleString()}개</dd></dl></div>`
+    +(d.enforced_maintenance?.length?`<p class="bad-t">규칙으로 강제된 정비: ${d.enforced_maintenance.map(unit).join(', ')}</p>`:'')
+    +(d.analysis?`<details class="more"><summary>판단 근거 전체</summary><p>${esc(d.analysis)}</p></details>`:'')+'</div></div>';
+  const line=e=>({breakdown:()=>`<li class="bad-t">✕ ${unit(e.equipment_id)} 고장, ${e.back_on_day}일차 복귀</li>`,
+    maintenance:()=>`<li>◆ ${unit(e.equipment_id)} 정비 완료</li>`,order_done:()=>`<li class="good-t">✓ 주문 ${esc(e.order_id)} 납품 완료</li>`,
+    order_late:()=>`<li class="bad-t">✕ 주문 ${esc(e.order_id)} 납기 놓침, ${e.short_qty}개 부족</li>`,claims:()=>`<li>불량 클레임 ${e.qty}건</li>`,
+    bankrupt:()=>'<li class="bad-t">✕ 파산</li>'}[e.type]||(()=>`<li>${esc(e.type)}</li>`))();
+  $('result').innerHTML=`<p class="note">손익 ${signed(r.day_profit)}</p><ul>${r.events.map(line).join('')||'<li>특별한 일 없음</li>'}</ul><details open class="more"><summary>손익 내역</summary><dl>${
+    Object.keys(MONEY).filter(k=>r.money[k]).map(k=>`<dt>${MONEY[k]}</dt><dd>${r.money[k].toLocaleString('ko-KR')}원</dd>`).join('')}</dl></details>`;
+  const ops=d.opinions||{};$('opwrap').hidden=!Object.keys(ops).length;
+  $('opinions').innerHTML=Object.entries(ops).map(([k,x])=>`<section class="card op">${face(HAT[k]||'#7d949b')}<div><h2>${ROLE[k]||esc(k)}</h2>${
+    x.must_service?.length?`<p class="must">오늘 꼭 정비: ${x.must_service.map(unit).join(', ')}</p>`:''}<p>${esc(detail()?x.recommendation:first(x.recommendation))}</p>
+    <details class="more"><summary>근거와 위험</summary><p>${esc(x.findings)}</p><p>${esc(x.risk)}</p></details></div></section>`).join('');
+  chart();
+}
+// 그림: 설비 한 칸. 상태(run, fix, down, idle)와 생산량에 따라 움직임이 달라진다
+function bay(id,state,made,alarm){
+  const run=state==='run',down=state==='down',body=down?'#9aa5a8':'#f6bd3a',shade=down?'#7b878b':'#d4981a',n=Number(id.split('-')[1]);
+  const boxes=run?Array.from({length:Math.min(4,Math.ceil(made/25))},(_,i)=>`<g class="box" style="animation-delay:${-i}s"><g transform="translate(${215},136)"><rect width="22" height="20" rx="2" fill="#d99a5b"/><path d="M0 7h22M11 0v7" stroke="#a96d33" stroke-width="2"/></g></g>`).join(''):'';
+  const worker=run||state==='idle'?'':`<g transform="translate(296,112)"><path d="M6 74v-26h24v26" fill="#22414c"/><rect x="3" y="26" width="30" height="30" rx="7" fill="#e8703a"/><path d="M3 39h30" stroke="#ffe08a" stroke-width="4"/><circle cx="18" cy="15" r="11" fill="#f1c9a0"/><path d="M5 13a13 13 0 0 1 26 0z" fill="#fff"/><path d="M2 13h32" stroke="#fff" stroke-width="4" stroke-linecap="round"/><g class="wrench"><path d="M4 36L-18 18" stroke="#e8703a" stroke-width="8" stroke-linecap="round"/><path d="M-18 20L-30 4" stroke="#dfe7e9" stroke-width="6" stroke-linecap="round"/><circle cx="-32" cy="1" r="7" fill="none" stroke="#dfe7e9" stroke-width="5"/></g></g>`;
+  const teeth=Array.from({length:8},(_,i)=>`<rect x="-5" y="-25" width="10" height="50" rx="2" transform="rotate(${i*45})"/>`).join('');
+  return `<svg viewBox="0 0 400 215" aria-hidden="true"><rect width="400" height="215" fill="#2b525e"/>
+  <path d="M0 0h400v14H0z" fill="#1d404c"/><path d="M0 60h400M0 112h400" stroke="#33606d" stroke-width="2"/>
+  <g fill="#a9dbe6"><rect x="22" y="32" width="62" height="46" rx="3"/><rect x="316" y="32" width="62" height="46" rx="3"/></g><path d="M53 32v46M22 55h62M347 32v46M316 55h62" stroke="#1d404c" stroke-width="4"/>
+  <path d="M185 0v18" stroke="#14262d" stroke-width="3"/><path d="M165 30q20-24 40 0z" fill="#14262d"/>${run?'<path d="M165 30h40l70 130H95z" fill="#fff2b8" opacity=".13"/>':''}
+  <path d="M0 178h400v37H0z" fill="#93a9ae"/><path d="M0 181h400" stroke="#14262d" stroke-width="7"/><path d="M0 181h400" stroke="#f6bd3a" stroke-width="7" stroke-dasharray="14 14"/>
+  <rect y="156" width="400" height="13" rx="2" fill="#14262d"/><path class="${run?'belt':''}" d="M0 162h400" stroke="#6d868d" stroke-width="4" stroke-dasharray="10 10"/><path d="M40 169v12M360 169v12" stroke="#14262d" stroke-width="8"/>
+  ${boxes}
+  <g fill="${shade}"><rect x="128" y="46" width="22" height="30"/><rect x="104" y="72" width="140" height="102" rx="9"/></g><rect x="104" y="68" width="140" height="96" rx="9" fill="${body}"/>
+  <circle cx="146" cy="114" r="31" fill="#14262d"/><g transform="translate(146,114)"><g class="${run?'spin':''}" fill="${down?'#7b878b':'#dfe7e9'}">${teeth}<circle r="18"/><circle r="7" fill="#14262d"/></g></g>
+  <rect x="188" y="82" width="44" height="28" rx="3" fill="#14262d"/><text x="210" y="103" text-anchor="middle" font-size="19" font-weight="800" fill="${down?'#ff8d82':'#9ff0bd'}">${down?'!!':made}</text>
+  <text x="210" y="146" text-anchor="middle" font-size="30" font-weight="800" fill="#14262d">${n}</text>
+  <rect x="215" y="56" width="10" height="12" fill="#14262d"/><circle class="${down||alarm?'blink':''}" cx="220" cy="48" r="10" fill="${down?'#ff5a4d':alarm||!run?'#ffb02e':'#4fd98a'}" stroke="#14262d" stroke-width="3"/>
+  ${down?'<g fill="#dbe3e5"><circle class="smoke" cx="139" cy="36" r="13"/><circle class="smoke" style="animation-delay:-.8s" cx="130" cy="34" r="11"/><circle class="smoke" style="animation-delay:-1.6s" cx="149" cy="32" r="12"/></g>':''}${worker}</svg>`;
+}
+// 그림: 안전모를 쓴 로봇(AI)과 제어반(규칙)
+function face(hat){
+  if(!hat)return '<svg viewBox="0 0 72 72" aria-hidden="true"><rect x="8" y="6" width="56" height="60" rx="7" fill="#7d949b"/><rect x="16" y="14" width="40" height="22" rx="3" fill="#14262d"/><path d="M20 29l8-6 7 4 14-9" fill="none" stroke="#9ff0bd" stroke-width="3"/><circle cx="23" cy="50" r="6" fill="#4fd98a"/><circle cx="41" cy="50" r="6" fill="#f6bd3a"/></svg>';
+  return `<svg viewBox="0 0 72 72" aria-hidden="true"><rect x="12" y="26" width="48" height="38" rx="11" fill="#dbe6e9"/><path d="M6 40v12M66 40v12" stroke="#7d949b" stroke-width="6" stroke-linecap="round"/><rect x="18" y="35" width="36" height="17" rx="8" fill="#14262d"/><circle cx="28" cy="43.500" r="4" fill="#9ff0bd"/><circle cx="44" cy="43.500" r="4" fill="#9ff0bd"/><path d="M30 58h12" stroke="#7d949b" stroke-width="3" stroke-linecap="round"/><path d="M12 28a24 22 0 0 1 48 0z" fill="${hat}"/><path d="M31 7h10v21H31z" fill="#fff" opacity=".45"/><path d="M7 28h58" stroke="${hat}" stroke-width="6" stroke-linecap="round"/></svg>`;
+}
+const HAT={production:'#e8703a',quality:'#1f9c8d',maintenance:'#f6bd3a'};
+function chart(){
+  const W=Math.max(320,$('chart').clientWidth),H=230,L=52,R=16,T=16,B=28,n=run.rules.days;
+  const series=[base,run].filter(Boolean),start=run.rules.start_cash,val=(r,i)=>i?r.days[i-1]?.result.cash:start;
+  const all=series.flatMap(r=>r.days.map(d=>d.result.cash)).concat(start,0),step=5e6,lo=Math.floor(Math.min(...all)/step)*step,hi=Math.ceil(Math.max(...all)/step)*step;
+  const x=i=>L+i/n*(W-L-R),y=v=>T+(hi-v)/(hi-lo)*(H-T-B);
+  let g='';for(let v=lo;v<=hi;v+=step)g+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="#dde6e8"/><text x="${L-8}" y="${y(v)+4}" text-anchor="end">${man(v)}</text>`;
+  for(let i=0;i<=n;i+=5)g+=`<text x="${x(i)}" y="${H-6}" text-anchor="middle">${i?i+'일':'시작'}</text>`;
+  const path=r=>Array.from({length:Math.min(day,r.days.length)+1},(_,i)=>`${i?'L':'M'}${x(i)},${y(val(r,i))}`).join('');
+  if(base)g+=`<path d="${path(base)}" fill="none" stroke="#8a8983" stroke-width="2" stroke-dasharray="5 4"/>`;
+  g+=`<path d="${path(run)}" fill="none" stroke="#2a78d6" stroke-width="2.5" stroke-linejoin="round"/>`;
+  run.days.slice(0,day).forEach((d,i)=>{if(d.result.events.some(e=>e.type==='breakdown')){const a=x(i+1),b=y(d.result.cash);g+=`<circle cx="${a}" cy="${b}" r="9" fill="#fff"/><path d="M${a-5},${b-5}l10,10m0,-10l-10,10" stroke="#c93434" stroke-width="3"/>`}});
+  if(!run.days[day-1].result.events.some(e=>e.type==='breakdown'))g+=`<circle cx="${x(day)}" cy="${y(val(run,day))}" r="4.5" fill="#2a78d6" stroke="#fff" stroke-width="2"/>`;
+  g+=`<line id="cross" y1="${T}" y2="${H-B}" stroke="#8a8983" visibility="hidden"/>`;
+  $('chart').innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="날짜별 현금">${g}</svg><div class="tip" hidden></div>`;
+  $('legend').innerHTML=`<span><i></i>${esc(name(run.strategy))}</span>${base?'<span><i class="b"></i>규칙 (같은 시드)</span>':''}<span><b class="bad-t">✕</b> 고장 난 날</span>`;
+  const svg=$('chart').firstChild,tip=$('chart').lastChild,at=e=>Math.round((e.clientX-svg.getBoundingClientRect().left-L)/(W-L-R)*n);
+  svg.onpointermove=e=>{const i=at(e),ok=i>=0&&i<=day;tip.hidden=!ok;$('cross').setAttribute('visibility',ok?'visible':'hidden');if(!ok)return;
+    $('cross').setAttribute('x1',x(i));$('cross').setAttribute('x2',x(i));
+    tip.textContent=`${i?i+'일차':'시작'}: ${man(val(run,i))}만 원`+(base&&val(base,i)!=null?` / 규칙 ${man(val(base,i))}만 원`:'');
+    tip.style.left=Math.min(x(i)+10,W-tip.offsetWidth)+'px'};
+  svg.onpointerleave=()=>{tip.hidden=true;$('cross').setAttribute('visibility','hidden')};
+  svg.onclick=e=>{const i=at(e);if(i>=1&&i<=run.days.length){stop();go(i)}};
+}
+$('strategy').onchange=$('seed').onchange=()=>{stop();pick()};
+$('detail').onchange=()=>{stop();mode();pick()};
+$('play').onclick=toggle;$('prev').onclick=()=>{stop();go(day-1)};$('next').onclick=()=>{stop();go(day+1)};
+$('jump').onclick=()=>{stop();go(nextBreak()||day)};$('days').onclick=e=>{const n=Number(e.target.dataset.day);if(n){stop();go(n)}};
+addEventListener('keydown',e=>{if(e.target.matches('select')||e.key===' '&&e.target.matches('button,summary,input'))return;
+  if(e.key==='ArrowRight'){stop();go(day+1)}else if(e.key==='ArrowLeft'){stop();go(day-1)}else if(e.key===' '){e.preventDefault();toggle()}});
+addEventListener('resize',chart);
+// 주소 끝에 #team-1-12 처럼 쓰면 그 전략, 시드, 날짜로 바로 연다
+const [hs,hn,hd]=location.hash.slice(1).split('-');
+if(strategies.includes(hs)){if(!SIMPLE[hs]||hn&&hn!=='1'){$('detail').checked=true;mode()}$('strategy').value=hs;pick();if(hn){$('seed').value=hn;if(!$('seed').value)$('seed').selectedIndex=0}day=Number(hd)||1}
+pick();
+</script></body></html>

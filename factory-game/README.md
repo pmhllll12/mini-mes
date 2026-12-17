@@ -86,6 +86,15 @@ python play.py --strategy team2 --seed 1 2 3 --workers 3 --log-dir logs   # 여�
 - 시드 1에서 늦은 주문은 16건에서 7건으로 줄었습니다. 한 판 비교라 납기 계산기의 효과라고 확정할 수는 없습니다.
 - 판 수가 적어 전략의 우열을 판단할 수 없고, 평가용 시드는 아직 쓰지 않았습니다.
 
+## 재생 화면
+
+```bash
+python play.py --strategy condition --seed 1 2 3 --log-dir logs   # 비교선으로 쓸 센서 규칙 기록
+python replay.py                                                  # logs/replay.html 생성, 브라우저로 열기
+```
+
+저장된 기록을 날짜별로 넘겨 봅니다. 처음에는 시드 1의 규칙, AI 하나, AI 팀(`team2`)만 간단히 보여 주고, "자세히 보기"를 켜면 `team`과 다른 시드, 센서 값, 손익 내역까지 나옵니다. LLM을 부르지 않고 서버도 필요 없습니다. 주소 끝에 `#team-1-12`를 붙이면 그 전략, 시드, 날짜로 바로 열립니다.
+
 ## 파일
 
 - `engine.py`: 게임 규칙. `FactoryGame(seed)` → `observe()` → `step(Decision)` → `summary()`
@@ -93,3 +102,4 @@ python play.py --strategy team2 --seed 1 2 3 --workers 3 --log-dir logs   # 여�
 - `agents.py`: LLM 에이전트 (프롬프트, 역할별 정보, 협업 규칙, 재시도, 하루 기록)
 - `claude_cli.py`: `claude -p` 호출, 응답 저장, 사용량 집계
 - `play.py`: 여러 시드로 돌려 비교하고 로그를 저장
+- `replay.py`, `replay_template.html`: 기록을 날짜별 재생 화면(HTML 한 개)으로 만듦
