@@ -12,6 +12,7 @@ select,button{font:inherit;font-weight:700;color:var(--ink);cursor:pointer}
 select{padding:7px 12px;border:2px solid var(--ink);border-radius:8px;background:#fff}
 input[type=checkbox]{width:18px;height:18px;vertical-align:-3px;accent-color:var(--ink)}
 :focus-visible{outline:3px solid var(--ai);outline-offset:2px}
+.why h2{font-size:22px;margin-bottom:4px}.why p{max-width:62em;font-size:17px}
 .hud{background:var(--dark);color:#fff;border-radius:14px;padding:18px 22px;display:grid;grid-template-columns:auto 1fr;gap:16px 30px;align-items:center}
 .day{font-size:40px;line-height:1.1;font-weight:800;color:var(--yellow);min-width:130px;font-variant-numeric:tabular-nums}
 .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}.simple .stats{grid-template-columns:repeat(3,1fr)}
@@ -53,6 +54,7 @@ details{margin-top:10px}summary{cursor:pointer;color:var(--sub)}details p{margin
 @media(max-width:860px){main{padding:14px}.two,.three,.hud{grid-template-columns:minmax(0,1fr)}.stats,.simple .stats{grid-template-columns:1fr 1fr}.days{grid-template-columns:repeat(10,1fr)}.mach+.mach .plate{border-left:0}}
 </style></head><body class="simple"><main>
 <header><h1>AI 공장장 게임</h1><label>운영 방식 <select id="strategy"></select></label><label class="more">시드 <select id="seed"></select></label><label><input type="checkbox" id="detail"> 자세히 보기</label></header>
+<section class="why"><h2>AI에게 공장 운영을 맡기면 돈을 벌 수 있을까?</h2><p>mini-mes는 설비 상태를 보여 주지만, 무엇을 할지는 사람이 정합니다. 그 결정까지 AI에게 맡기면 어떻게 되는지 보려고 이 게임을 만들었습니다. AI가 가상 공장을 30일 동안 운영하고, 정해진 규칙보다 이익을 더 내는지 비교합니다.</p></section>
 <section class="hud"><div class="day" id="day"></div><div class="stats" id="stats"></div>
 <div class="ctl"><button class="main" id="play">재생</button><button id="prev">이전 날</button><button id="next">다음 날</button><button id="jump">다음 고장</button></div><div class="days" id="days"></div></section>
 <div class="three" id="machines"></div>
