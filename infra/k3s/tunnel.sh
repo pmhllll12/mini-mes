@@ -5,12 +5,16 @@
 # 준비: `cloudflared tunnel login`(~/.cloudflared/cert.pem), deploy.sh로 차트 배포, SSH 터널(16443)과 deploy.sh가 만든 kubeconfig
 # 사용법: infra/k3s/tunnel.sh
 #   HOST(기본 mes.pmhllll12.cloud), TUNNEL(기본 mini-mes-demo — 개인 PC 임시 데모와 같은 터널을 이어 쓴다)
+#   GAME_HOST(예: factory.pmhllll12.cloud) — 주면 AI 공장장 게임 실시간 리그(차트 factoryGame)도 같은 터널로 공개.
+#     Traefik을 거치지 않고 Service로 바로 보낸다 (게임 서버가 토큰 발급 제한·DNS 리바인딩 방지를 직접 함)
 #   다시 실행해도 됨 (터널·DNS 재사용, Secret·ConfigMap·Deployment는 apply)
 # 터널 인증 정보(~/.cloudflared/<id>.json)는 파일로 서버에 복사하지 않고 kubectl로 Secret에만 넣는다.
 set -euo pipefail
 
 HOST="${HOST:-mes.pmhllll12.cloud}"
 TUNNEL="${TUNNEL:-mini-mes-demo}"
+GAME_HOST="${GAME_HOST:-}"
+GAME_SERVICE="${GAME_SERVICE:-http://mini-mes-factory-game.default.svc.cluster.local:8090}"
 CLOUDFLARED_VERSION=2026.9.3
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 export KUBECONFIG="${KUBECONFIG:-$ROOT/infra/k3s/kubeconfig}"
@@ -30,6 +34,16 @@ if [[ -z "$ID" ]]; then
 fi
 echo "터널 $TUNNEL ($ID)"
 cloudflared tunnel route dns "$TUNNEL" "$HOST"
+if [[ -n "$GAME_HOST" ]]; then
+  cloudflared tunnel route dns "$TUNNEL" "$GAME_HOST"
+  # 게임 서버가 Host 헤더로 허용 도메인을 검사하므로(ALLOWED_HOSTS) 공개 주소를 그대로 넘긴다
+  GAME_RULE="      - hostname: $GAME_HOST
+        service: $GAME_SERVICE
+        originRequest:
+          httpHostHeader: $GAME_HOST"
+else
+  GAME_RULE=""
+fi
 
 kubectl create secret generic cloudflared-credentials --from-file=credentials.json="$CF_DIR/$ID.json" \
   --dry-run=client -o yaml | kubectl apply -f -
@@ -52,6 +66,7 @@ data:
         originRequest:
           noTLSVerify: true
           originServerName: $HOST
+$GAME_RULE
       - service: http_status:404
 ---
 apiVersion: apps/v1
@@ -67,7 +82,7 @@ spec:
       labels: { app: cloudflared }
       annotations:
         # 설정이 바뀌면 파드를 다시 만든다
-        config-hash: "$(printf '%s' "$ID$HOST" | sha256sum | cut -c1-16)"
+        config-hash: "$(printf '%s' "$ID$HOST$GAME_HOST$GAME_SERVICE" | sha256sum | cut -c1-16)"
     spec:
       securityContext:
         runAsNonRoot: true
@@ -101,6 +116,7 @@ kubectl rollout status deploy/cloudflared --timeout=120s
 for _ in $(seq 30); do
   if kubectl logs deploy/cloudflared 2>&1 | grep -q "Registered tunnel connection"; then
     echo "연결됨 → https://$HOST/chat"
+    [[ -n "$GAME_HOST" ]] && echo "게임 → https://$GAME_HOST/"
     exit 0
   fi
   sleep 2

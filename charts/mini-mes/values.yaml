@@ -77,6 +77,24 @@ visionWorker:
   # PatchCore 메모리 뱅크를 통째로 메모리에 올린다. 모델 3개를 올린 워커가 약 2GiB 사용 (12-03 compose, docker stats). 비우면 제한 없음
   resources: {}
 
+# AI 공장장 게임 실시간 리그 (factory-game/live_server.py) - 기본 꺼짐. mini-mes DB·API와 연결하지 않는다
+# 공개는 Ingress가 아니라 Cloudflare Tunnel이 Service로 바로 보낸다 (infra/k3s/tunnel.sh GAME_HOST)
+factoryGame:
+  enabled: false
+  image:
+    repository: mini-mes-factory-game
+    tag: latest
+    pullPolicy: IfNotPresent
+  seed: 1            # 리그 시드 (연습용 1~30). 바꾸면 새 리그로 시작
+  daySeconds: 120    # 하루 길이(초). 30일 한 판이 1시간
+  maxPlayers: 50
+  publicUrl: ""      # 화면에 보여 줄 접속 주소 (예: https://factory.example.com). 비우면 요청 주소
+  allowedHosts: ""   # 공개 도메인 (쉼표 구분). 비우면 localhost에서 온 MCP 요청만 통과
+  storage: 100Mi
+  resources:
+    requests: { cpu: 20m, memory: 96Mi }
+    limits: { memory: 256Mi }
+
 # RAG 문서 검색 (GET /rag/search) - 기본 꺼짐
 # - 문서 원문: files/rag-corpus/ (docs/rag-corpus/ 복사본, CI가 동기화 검사) → ConfigMap → api 파드 /rag-corpus
 # - 임베딩 모델: 이미지·저장소에 넣지 않고 PVC(/rag-models)에 직접 올린다 (tools/download_rag_model.py --int8 결과)
