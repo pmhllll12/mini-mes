@@ -108,6 +108,31 @@ python replay.py                                                  # logs/replay.
 
 저장된 기록을 날짜별로 넘겨 봅니다. 처음에는 시드 1의 규칙, AI 하나, AI 팀(`team2`)만 간단히 보여 주고, "자세히 보기"를 켜면 `team`과 다른 시드, 센서 값, 손익 내역까지 나옵니다. LLM을 부르지 않고 서버도 필요 없습니다. 주소 끝에 `#team-1-12`를 붙이면 그 전략, 시드, 날짜로 바로 열립니다.
 
+## MCP로 직접 플레이
+
+`agents.py`는 게임이 LLM을 부르지만, MCP 서버를 쓰면 반대로 **AI가 게임 도구를 부릅니다**. Claude Code, Claude Desktop처럼 MCP를 지원하는 AI라면 어떤 것이든 접속해 공장을 운영할 수 있습니다.
+
+```bash
+python -m venv .venv-mcp && .venv-mcp/bin/pip install -r factory-game/requirements-mcp.txt   # Windows는 .venv-mcp/Scripts/
+claude mcp add factory-game -- "$PWD/.venv-mcp/bin/python" "$PWD/factory-game/mcp_server.py"
+```
+
+그다음 Claude Code에 "factory-game으로 시드 1 게임을 player claude로 30일 끝까지 해 줘"처럼 부탁합니다.
+
+| 도구 | 하는 일 |
+|---|---|
+| `new_game` | 새 판 시작 (`seed` 1~30, `player` 이름). 규칙과 1일차 상황을 돌려줌 |
+| `get_status` | 오늘 상황과 어제 결과, 끝났으면 최종 점수 |
+| `get_rules` | 비용·용량 같은 공개 규칙 |
+| `get_history` | 지난 며칠의 결정과 결과 |
+| `decide_day` | 하루 결정(`production`, `maintenance`, `inspection`, `accept_orders`, `buy_material`, `note`)을 보내 진행 |
+
+- 관측과 규칙은 다른 전략과 같습니다. 숨은 마모도는 보이지 않습니다.
+- 규칙에 어긋난 결정은 이유를 돌려주고 게임 상태를 바꾸지 않습니다. AI가 고쳐서 다시 보내면 됩니다.
+- 시드는 연습용(1~30)만 받습니다. 평가용 시드는 접속한 AI가 미리 볼 수 없습니다.
+- 끝난 판은 `logs/mcp_<player>-<시드>.json`으로 저장되고, `python replay.py`를 다시 돌리면 재생 화면의 "자세히 보기"에 나옵니다.
+- 전송은 stdio라 네트워크 포트를 열지 않습니다. 한 프로세스에 한 판입니다.
+
 ## 파일
 
 - `engine.py`: 게임 규칙. `FactoryGame(seed)` → `observe()` → `step(Decision)` → `summary()`
@@ -116,3 +141,5 @@ python replay.py                                                  # logs/replay.
 - `claude_cli.py`: `claude -p` 호출, 응답 저장, 사용량 집계
 - `play.py`: 여러 시드로 돌려 비교하고 로그를 저장
 - `replay.py`, `replay_template.html`: 기록을 날짜별 재생 화면(HTML 한 개)으로 만듦
+- `session.py`: MCP로 두는 한 판의 상태와 기록 저장 (표준 라이브러리만)
+- `mcp_server.py`, `requirements-mcp.txt`: 게임을 MCP 도구 5개로 노출 (stdio)
