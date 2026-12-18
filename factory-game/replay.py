@@ -19,7 +19,10 @@ def load_runs(log_dir: Path) -> list:
 def render(runs: list) -> str:
     # "<"를 바꿔 두면 기록 안의 문자열이 script 태그를 닫을 수 없다
     data = json.dumps(runs, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
-    return (HERE / "replay_template.html").read_text(encoding="utf-8").replace("__RUNS__", data)
+    page = (HERE / "replay_template.html").read_text(encoding="utf-8")
+    # 그림 코드는 실시간 화면과 같이 쓰는 web/scene.js를 넣는다. 기록은 맨 나중에 넣어 그 안의 글자가 바뀌지 않게 한다
+    page = page.replace("__SCENE__", (HERE / "web" / "scene.js").read_text(encoding="utf-8"))
+    return page.replace("__RUNS__", data)
 
 
 def main() -> None:

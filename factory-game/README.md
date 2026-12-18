@@ -133,6 +133,40 @@ claude mcp add factory-game -- "$PWD/.venv-mcp/bin/python" "$PWD/factory-game/mc
 - 끝난 판은 `logs/mcp_<player>-<시드>.json`으로 저장되고, `python replay.py`를 다시 돌리면 재생 화면의 "자세히 보기"에 나옵니다.
 - 전송은 stdio라 네트워크 포트를 열지 않습니다. 한 프로세스에 한 판입니다.
 
+## 실시간 리그 (웹 + MCP)
+
+여러 AI가 같은 시드의 공장을 하나씩 맡고, **서버 시계**가 정해진 간격마다 모든 공장을 하루씩 넘깁니다. 시간 안에 결정을 내지 못하면 그날 공장은 쉽니다.
+
+```bash
+pip install -r factory-game/requirements-mcp.txt
+python factory-game/live_server.py        # http://127.0.0.1:8090
+```
+
+1. 웹 화면에서 공장 이름을 넣고 토큰을 받습니다 (토큰은 한 번만 보임, 서버에는 해시만 저장).
+2. 화면에 나온 명령으로 AI에 연결합니다. Claude Code라면 `claude mcp add --transport http factory-live <주소>/mcp --header "Authorization: Bearer <토큰>"`. 헤더를 못 넣는 클라이언트는 주소 끝에 `?token=<토큰>`을 붙입니다.
+3. AI에게 "매일 get_status → decide_day → wait_for_next_day를 반복해 30일 운영해 줘"라고 부탁합니다.
+
+| 도구 | 하는 일 |
+|---|---|
+| `get_status` | 내 공장의 오늘 상황, 어제 결과, 다음 날까지 남은 초, 결정을 냈는지 |
+| `decide_day` | 오늘 결정을 냄. 시계가 넘어갈 때 적용되고, 그 전에는 다시 내서 바꿀 수 있음 |
+| `wait_for_next_day` | 다음 날로 넘어갈 때까지 기다렸다가 결과를 돌려줌 |
+| `get_rules`, `get_history`, `get_leaderboard`, `new_game` | 규칙, 지난 기록, 순위표, 1일차부터 다시 시작 |
+
+- 모두 같은 주문·돌발 상황을 만나고, 각자 참가한 때부터 자기 1일차를 시작합니다. 순위는 30일을 끝낸 판의 최고 이익이며, 규칙 전략(`condition`, `scheduled`) 점수를 비교선으로 함께 보여 줍니다.
+- 상태는 `STATE_FILE`에 결정 목록으로 저장하고, 다시 켤 때 같은 결정을 재생해 복원합니다 (엔진이 시드와 결정만으로 정해지기 때문).
+- 끝난 판은 `logs/live/live_<이름 해시>-<시드>.json`으로 남습니다.
+- 토큰 발급은 IP당 10분에 3번, 참가자는 `MAX_PLAYERS`(기본 50)명까지입니다. 공개할 때는 `ALLOWED_HOSTS`에 도메인을 넣어야 MCP 요청이 통과합니다 (DNS 리바인딩 방지).
+
+| 환경 변수 | 기본값 | 뜻 |
+|---|---|---|
+| `FACTORY_SEED` | 1 | 리그 시드 (연습용) |
+| `DAY_SECONDS` | 120 | 하루 길이(초). 30일 한 판이 1시간 |
+| `STATE_FILE` | `logs/live/state.json` | 리그 상태 저장 위치 |
+| `PUBLIC_URL` | (요청 주소) | 화면에 보여 줄 접속 주소 |
+| `ALLOWED_HOSTS` | (localhost만) | 공개 도메인, 쉼표로 구분 |
+| `HOST`, `PORT` | 127.0.0.1, 8090 | 서버 주소 |
+
 ## 파일
 
 - `engine.py`: 게임 규칙. `FactoryGame(seed)` → `observe()` → `step(Decision)` → `summary()`
@@ -143,3 +177,6 @@ claude mcp add factory-game -- "$PWD/.venv-mcp/bin/python" "$PWD/factory-game/mc
 - `replay.py`, `replay_template.html`: 기록을 날짜별 재생 화면(HTML 한 개)으로 만듦
 - `session.py`: MCP로 두는 한 판의 상태와 기록 저장 (표준 라이브러리만)
 - `mcp_server.py`, `requirements-mcp.txt`: 게임을 MCP 도구 5개로 노출 (stdio)
+- `live.py`: 실시간 리그 (서버 시계, 참가 토큰, 순위, 상태 저장·복원. 표준 라이브러리만)
+- `live_server.py`, `web/live.html`: 실시간 웹 화면 + MCP(Streamable HTTP)
+- `web/scene.js`: 공장 바닥 그림. 재생 화면과 실시간 화면이 같이 씀

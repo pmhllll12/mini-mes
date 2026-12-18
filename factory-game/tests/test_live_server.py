@@ -1,0 +1,95 @@
+"""실시간 서버를 실제 포트로 띄워 웹 API와 MCP(Streamable HTTP)를 확인한다. mcp가 없으면 건너뛴다."""
+import socket
+import threading
+import time
+
+import pytest
+
+pytest.importorskip("mcp")
+
+import httpx2  # noqa: E402
+import uvicorn  # noqa: E402
+from mcp import ClientSession  # noqa: E402
+from mcp.client.streamable_http import streamable_http_client  # noqa: E402
+
+from live import League  # noqa: E402
+from live_server import JoinLimit, create_app  # noqa: E402
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+@pytest.fixture
+def server():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    league = League(seed=1, day_seconds=1.5)
+    srv = uvicorn.Server(uvicorn.Config(create_app(league), host="127.0.0.1", port=port, log_level="warning"))
+    th = threading.Thread(target=srv.run, daemon=True)
+    th.start()
+    for _ in range(100):
+        if srv.started:
+            break
+        time.sleep(0.05)
+    yield f"http://127.0.0.1:{port}", league
+    srv.should_exit = True
+    th.join(5)
+
+
+def test_page_join_and_live(server):
+    url, _ = server
+    assert "AI 공장장 리그" in httpx2.get(url + "/").text
+    assert "function scene" in httpx2.get(url + "/static/scene.js").text
+    bad = httpx2.post(url + "/api/join", json={"name": "x"})
+    assert bad.status_code == 400 and "2~16자" in bad.json()["error"]
+    token = httpx2.post(url + "/api/join", json={"name": "테스트 AI"}).json()["token"]
+    live = httpx2.get(url + "/api/live").json()
+    assert live["mcp_url"] == url + "/mcp"
+    assert [f["name"] for f in live["factories"]] == ["테스트 AI"] and token not in str(live)
+
+
+@pytest.mark.anyio
+async def test_mcp_plays_with_token(server):
+    url, league = server
+    token = league.join("MCP 플레이어")
+    async with httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=30) as http, \
+            streamable_http_client(url + "/mcp", http_client=http) as (r, w), ClientSession(r, w) as s:
+        await s.initialize()
+        names = {t.name for t in (await s.list_tools()).tools}
+        assert {"get_status", "decide_day", "wait_for_next_day", "get_leaderboard"} <= names
+        status = (await s.call_tool("get_status", {})).structured_content
+        assert status["player"] == "MCP 플레이어" and status["today"]["day"] == 1
+        ok = await s.call_tool("decide_day", {"production": {"EQ-001": 70}, "note": "테스트"})
+        assert not ok.is_error and ok.structured_content["accepted"]
+        after = (await s.call_tool("wait_for_next_day", {})).structured_content
+        assert after["today"]["day"] == 2 and after["yesterday"]["produced"]["EQ-001"] > 0
+
+
+@pytest.mark.anyio
+async def test_mcp_without_token_is_refused(server):
+    url, _ = server
+    async with streamable_http_client(url + "/mcp") as (r, w), ClientSession(r, w) as s:
+        await s.initialize()
+        res = await s.call_tool("get_status", {})
+        assert res.is_error and "토큰" in res.content[0].text
+
+
+def test_join_limit():
+    t = [0.0]
+    lim = JoinLimit(n=2, window=10, clock=lambda: t[0])
+    assert lim.allow("a") and lim.allow("a") and not lim.allow("a") and lim.allow("b")
+    t[0] = 11
+    assert lim.allow("a")
+
+
+@pytest.mark.anyio
+async def test_token_in_url_works(server):
+    url, league = server
+    token = league.join("주소 토큰")
+    async with streamable_http_client(f"{url}/mcp?token={token}") as (r, w), ClientSession(r, w) as s:
+        await s.initialize()
+        res = await s.call_tool("get_status", {})
+        assert not res.is_error and res.structured_content["player"] == "주소 토큰"

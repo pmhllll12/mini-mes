@@ -1,0 +1,226 @@
+"""
+AI 공장장 게임 실시간 서버 - 웹 화면 + MCP(Streamable HTTP) + 서버 시계
+
+- GET  /            실시간 화면 (순위표, 공장 그림, 참가 신청)
+- GET  /api/live    화면이 몇 초마다 읽는 현황 JSON (토큰 없음)
+- POST /api/join    이름 → 토큰 발급 (IP당 10분에 3번)
+- POST /mcp         AI가 접속하는 MCP. 토큰은 Authorization: Bearer <토큰> 또는 주소의 ?token=<토큰>
+- 서버 시계가 DAY_SECONDS마다 모든 공장을 하루씩 넘긴다 (live.League)
+
+환경 변수: FACTORY_SEED(1), DAY_SECONDS(120), STATE_FILE(logs/live/state.json), PUBLIC_URL(화면의 접속 안내용),
+          ALLOWED_HOSTS(쉼표, 비우면 localhost만 — DNS 리바인딩 방지), MAX_PLAYERS(50), HOST(127.0.0.1), PORT(8090)
+실행: python factory-game/live_server.py   (pip install -r factory-game/requirements-mcp.txt)
+"""
+import contextlib
+import json
+import logging
+import os
+import sys
+import time
+from collections import defaultdict, deque
+from pathlib import Path
+from typing import Optional
+
+import anyio
+import mcp.types as types
+import uvicorn
+from mcp.server.lowlevel import Server
+from mcp.server.streamable_http_manager import StreamableHTTPASGIApp, StreamableHTTPSessionManager
+from mcp.server.transport_security import TransportSecuritySettings
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import FileResponse, JSONResponse, Response
+from starlette.routing import Route
+
+import mcp_server
+from live import League
+from session import GameError
+
+HERE = Path(__file__).parent
+WEB = HERE / "web"
+logger = logging.getLogger("factory-game-live")
+
+INSTRUCTIONS = (
+    "AI 공장장 게임 실시간 리그입니다. 설비 3대인 가상 공장을 맡아 30일 동안 이익을 최대로 만드세요. "
+    "서버 시계가 정해진 간격(seconds_to_next_day)마다 모든 공장을 하루씩 넘기고, 그때까지 결정을 보내지 않으면 그날은 쉽니다. "
+    "루프: get_status로 오늘 상황을 보고 → decide_day로 결정을 보내고 → wait_for_next_day로 다음 날을 기다림 → 30일째까지 반복. "
+    "결정이 거부되면 이유를 읽고 고쳐 다시 보내세요(시계가 넘어가기 전까지는 몇 번이든 바꿀 수 있음). "
+    "다른 참가자와 같은 주문·돌발 상황을 만나며, 순위는 끝낸 판의 이익입니다(get_leaderboard). 금액은 원, 가상 값입니다. "
+    "note에 결정 이유를 한두 문장으로 남기면 웹 화면에 보입니다."
+)
+
+_EMPTY = {"type": "object", "properties": {}, "additionalProperties": False}
+_RO = types.ToolAnnotations(read_only_hint=True)
+_BY_NAME = {t.name: t for t in mcp_server.TOOLS}
+
+TOOLS = [
+    types.Tool(name="get_status", description="내 공장의 오늘 상황(today), 어제 결과, 다음 날까지 남은 초, 결정을 냈는지를 봅니다.",
+               input_schema=_EMPTY, annotations=_RO),
+    types.Tool(name="decide_day", description="오늘의 결정을 냅니다. 바로 진행되지 않고, 서버 시계가 넘어갈 때 적용됩니다. 그 전에 다시 내면 마지막 것으로 바뀝니다.",
+               input_schema=_BY_NAME["decide_day"].input_schema, annotations=_BY_NAME["decide_day"].annotations),
+    types.Tool(name="wait_for_next_day", description="서버 시계가 다음 날로 넘어갈 때까지 기다렸다가, 어제 결과와 새 오늘 상황을 돌려줍니다.",
+               input_schema=_EMPTY, annotations=_RO),
+    types.Tool(name="get_rules", description="비용·용량 같은 공개 규칙 (고장·마모 공식은 비공개).", input_schema=_EMPTY, annotations=_RO),
+    types.Tool(name="get_history", description="내 공장의 지난 며칠 결정과 결과.",
+               input_schema=_BY_NAME["get_history"].input_schema, annotations=_RO),
+    types.Tool(name="get_leaderboard", description="순위표 (끝낸 판의 최고 이익, 규칙 전략 점수 포함).", input_schema=_EMPTY, annotations=_RO),
+    types.Tool(name="new_game", description="내 공장을 1일차부터 다시 시작합니다 (진행 중인 판은 버림, 최고 기록은 남음).",
+               input_schema=_EMPTY, annotations=types.ToolAnnotations(destructive_hint=True)),
+]
+
+
+class Live:
+    """리그 + 시계 + 다음 날 알림"""
+
+    def __init__(self, league: League):
+        self.league = league
+        self.day_event = anyio.Event()
+
+    async def clock(self) -> None:
+        while True:
+            await anyio.sleep(self.league.seconds_left())
+            if self.league.seconds_left() > 0:
+                continue
+            self.league.tick()
+            self.day_event.set()
+            self.day_event = anyio.Event()
+
+    async def wait_next_day(self) -> None:
+        with anyio.move_on_after(self.league.day_seconds + 5):
+            await self.day_event.wait()
+
+
+def token_from(request: Optional[Request]) -> Optional[str]:
+    if request is None:
+        return None
+    auth = request.headers.get("authorization", "")
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return request.query_params.get("token")
+
+
+def create_mcp(live: Live) -> Server:
+    lg = live.league
+
+    async def on_list_tools(ctx, params) -> types.ListToolsResult:
+        return types.ListToolsResult(tools=TOOLS)
+
+    async def on_call_tool(ctx, params: types.CallToolRequestParams) -> types.CallToolResult:
+        name, args = params.name, params.arguments or {}
+        try:
+            p = lg.player(token_from(getattr(ctx, "request", None)))
+            if name == "get_status":
+                result = lg.status(p)
+            elif name == "decide_day":
+                result = lg.submit(p, args)
+            elif name == "wait_for_next_day":
+                await live.wait_next_day()
+                result = lg.status(p)
+            elif name == "get_rules":
+                result = p.game.rules()
+            elif name == "get_history":
+                result = lg.history(p, **args)
+            elif name == "get_leaderboard":
+                result = {"leaderboard": lg.leaderboard()}
+            elif name == "new_game":
+                result = lg.restart(p)
+            else:
+                return mcp_server._error(f"없는 도구입니다: {name}")
+        except GameError as e:
+            return mcp_server._error(str(e))
+        except TypeError:
+            return mcp_server._error(f"{name}에 알 수 없는 인자가 있습니다: {', '.join(sorted(args))}")
+        except Exception:
+            logger.exception("도구 실행 실패: %s", name)
+            return mcp_server._error(f"도구 {name} 실행 중 서버 오류가 발생했습니다.")
+        return types.CallToolResult(content=[types.TextContent(text=json.dumps(result, ensure_ascii=False))],
+                                    structured_content=result)
+
+    return Server("factory-game-live", version="0.1.0", instructions=INSTRUCTIONS,
+                  on_list_tools=on_list_tools, on_call_tool=on_call_tool)
+
+
+class JoinLimit:
+    """IP당 window초에 n번까지만 토큰 발급"""
+
+    def __init__(self, n: int = 3, window: float = 600, clock=time.monotonic):
+        self.n, self.window, self.clock, self.seen = n, window, clock, defaultdict(deque)
+
+    def allow(self, ip: str) -> bool:
+        now, q = self.clock(), self.seen[ip]
+        while q and now - q[0] > self.window:
+            q.popleft()
+        if len(q) >= self.n:
+            return False
+        q.append(now)
+        return True
+
+
+def client_ip(request: Request) -> str:
+    # Cloudflare Tunnel 뒤에서는 원래 접속 IP가 이 헤더로 온다
+    return request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "?")
+
+
+def create_app(league: League, public_url: str = "", allowed_hosts: Optional[list] = None,
+               run_clock: bool = True) -> Starlette:
+    live, limit = Live(league), JoinLimit()
+    if allowed_hosts:
+        security = TransportSecuritySettings(enable_dns_rebinding_protection=True, allowed_hosts=allowed_hosts,
+                                             allowed_origins=[f"https://{h}" for h in allowed_hosts])
+    else:
+        security = TransportSecuritySettings(enable_dns_rebinding_protection=True,
+                                             allowed_hosts=["127.0.0.1:*", "localhost:*", "testserver"],
+                                             allowed_origins=["http://127.0.0.1:*", "http://localhost:*"])
+    manager = StreamableHTTPSessionManager(app=create_mcp(live), security_settings=security, max_sessions=200)
+
+    async def page(request: Request) -> Response:
+        return FileResponse(WEB / "live.html", headers={"Cache-Control": "no-cache"})
+
+    async def scene_js(request: Request) -> Response:
+        return FileResponse(WEB / "scene.js", media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+
+    async def api_live(request: Request) -> Response:
+        return JSONResponse({**league.snapshot(), "mcp_url": (public_url or str(request.base_url).rstrip("/")) + "/mcp"})
+
+    async def api_join(request: Request) -> Response:
+        if not limit.allow(client_ip(request)):
+            return JSONResponse({"error": "잠시 뒤 다시 시도해 주세요 (10분에 3번까지)"}, status_code=429)
+        try:
+            body = await request.json()
+            token = league.join(body.get("name", "") if isinstance(body, dict) else "")
+        except GameError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        except ValueError:
+            return JSONResponse({"error": "JSON으로 보내 주세요"}, status_code=400)
+        return JSONResponse({"token": token})
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app):
+        async with manager.run(), anyio.create_task_group() as tg:
+            if run_clock:
+                tg.start_soon(live.clock)
+            yield
+            tg.cancel_scope.cancel()
+
+    app = Starlette(routes=[
+        Route("/", page), Route("/static/scene.js", scene_js),
+        Route("/api/live", api_live), Route("/api/join", api_join, methods=["POST"]),
+        Route("/mcp", StreamableHTTPASGIApp(manager)),
+    ], lifespan=lifespan)
+    app.state.live = live
+    return app
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    env = os.environ.get
+    league = League(seed=int(env("FACTORY_SEED", "1")), day_seconds=float(env("DAY_SECONDS", "120")),
+                    state_file=Path(env("STATE_FILE", str(HERE / "logs" / "live" / "state.json"))),
+                    log_dir=HERE / "logs" / "live", max_players=int(env("MAX_PLAYERS", "50")))
+    hosts = [h.strip() for h in env("ALLOWED_HOSTS", "").split(",") if h.strip()]
+    app = create_app(league, env("PUBLIC_URL", ""), hosts)
+    uvicorn.run(app, host=env("HOST", "127.0.0.1"), port=int(env("PORT", "8090")), log_level="info")
+
+
+if __name__ == "__main__":
+    main()
