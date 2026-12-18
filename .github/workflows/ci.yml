@@ -81,8 +81,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      # mcp는 MCP 서버 테스트(test_mcp_server.py)에만 쓴다. 엔진·전략은 표준 라이브러리만
       - name: Install dependencies
-        run: pip install -r anomaly-worker/requirements-dev.txt
+        run: pip install -r anomaly-worker/requirements-dev.txt -r factory-game/requirements-mcp.txt
 
       - name: Lint (ruff)
         run: ruff check factory-game
