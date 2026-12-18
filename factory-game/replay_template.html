@@ -27,7 +27,8 @@ input[type=checkbox]{width:18px;height:18px;vertical-align:-3px;accent-color:var
 .card{background:var(--card);border-radius:14px;padding:18px 20px;min-width:0}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:18px}.three{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
 #machines{gap:0;border-radius:14px;overflow:hidden;background:#fff}
-.mach{min-width:0;display:flex;flex-direction:column}.mach+.mach .plate{border-left:1px solid var(--line)}.mach>svg{display:block;width:100%;height:auto}
+.floor{background:linear-gradient(#eaf2f3,#d6e3e5);border-radius:14px;padding:6px 0 0;overflow:hidden}.floor svg{display:block;width:100%;max-height:600px}
+.mach{min-width:0;display:flex;flex-direction:column}.mach+.mach .plate{border-left:1px solid var(--line)}
 .plate{padding:12px 20px 16px;flex:1}.mach h2{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;margin-bottom:4px}.mach.bad .plate{background:var(--badbg)}
 .tag{font-size:14px;font-weight:700;padding:2px 10px;border-radius:5px;background:#dff3e6;color:var(--good);white-space:nowrap}
 .tag.bad{background:var(--bad);color:#fff}.tag.warn{background:var(--warnbg);color:var(--warn)}
@@ -57,6 +58,7 @@ details{margin-top:10px}summary{cursor:pointer;color:var(--sub)}details p{margin
 <section class="why"><h2>AI에게 공장 운영을 맡기면 돈을 벌 수 있을까?</h2><p>mini-mes는 설비 상태를 보여 주지만, 무엇을 할지는 사람이 정합니다. 그 결정까지 AI에게 맡기면 어떻게 되는지 보려고 이 게임을 만들었습니다. AI가 가상 공장을 30일 동안 운영하고, 정해진 규칙보다 이익을 더 내는지 비교합니다.</p></section>
 <section class="hud"><div class="day" id="day"></div><div class="stats" id="stats"></div>
 <div class="ctl"><button class="main" id="play">재생</button><button id="prev">이전 날</button><button id="next">다음 날</button><button id="jump">다음 고장</button></div><div class="days" id="days"></div></section>
+<section class="floor"><svg id="scene" viewBox="10 40 770 500" role="img" aria-label="오늘의 공장 바닥"></svg></section>
 <div class="three" id="machines"></div>
 <div class="two"><section class="card"><h2>오늘의 결정</h2><div id="decision"></div></section><section class="card"><h2>하루 결과</h2><div id="result"></div></section></div>
 <section class="card"><h2>하루를 마친 뒤의 현금 (만 원)</h2><div class="legend" id="legend"></div><div class="chart" id="chart"></div></section>
@@ -122,13 +124,13 @@ function draw(){
   $('machines').innerHTML=Object.entries(o.equipment).map(([id,m])=>{
     const broke=r.events.find(e=>e.type==='breakdown'&&e.equipment_id===id),fixed=c.maintenance.includes(id),p=m.last_report;
     const [cls,label]=broke?['bad','✕ 오늘 고장']:!m.available?['bad','✕ 수리 중']:fixed?['warn','◆ 정비']:c.production[id]>0?['','● 가동']:['warn','– 쉼'];
-    const state=broke||!m.available?'down':fixed?'fix':c.production[id]>0?'run':'idle';
-    return `<section class="mach ${cls}">${bay(id,state,r.produced[id]??0,m.wear_alarm)}<div class="plate"><h2>${unit(id)} (${esc(id)})<span class="tag ${cls}">${label}</span></h2><p class="less">오늘 ${r.produced[id]??0}개 생산${broke?`, ${broke.back_on_day}일차 복귀`:!m.available?`, ${m.back_on_day}일차 복귀`:''}${m.wear_alarm?'<br><b class="bad-t">열화 경보 켜짐</b>':''}</p><dl class="more">
+    return `<section class="mach ${cls}"><div class="plate"><h2>${unit(id)} (${esc(id)})<span class="tag ${cls}">${label}</span></h2><p class="less">오늘 ${r.produced[id]??0}개 생산${broke?`, ${broke.back_on_day}일차 복귀`:!m.available?`, ${m.back_on_day}일차 복귀`:''}${m.wear_alarm?'<br><b class="bad-t">열화 경보 켜짐</b>':''}</p><dl class="more">
     <dt>오늘 생산</dt><dd>${r.produced[id]??0}개 / 계획 ${c.production[id]??0}개</dd>
     <dt>진동</dt><dd>${p?p.vibration.toFixed(2):'기록 없음'}</dd><dt>사이클타임</dt><dd>${p?p.cycle_time_sec+'초':'기록 없음'}</dd>
     <dt>발견 불량</dt><dd>${p&&p.inspected?`${p.defects_found}개 / 검사 ${p.inspected}개`:'검사 기록 없음'}</dd>
     <dt>마지막 정비 후</dt><dd>${m.days_since_service??'-'}일</dd><dt>열화 경보</dt><dd class="${m.wear_alarm?'bad-t':''}">${m.wear_alarm?'켜짐':'꺼짐'}</dd>
     ${broke||!m.available?`<dt>복귀 예정</dt><dd>${broke?broke.back_on_day:m.back_on_day}일차</dd>`:''}</dl></div></section>`}).join('');
+  $('scene').innerHTML=scene(d);
   $('decision').innerHTML=`<div class="talk">${face(d.analysis!=null&&'#2a78d6')}<div class="bubble">`+(c.note?`<p class="note">${esc(c.note)}</p>`:'')+`<div class="more"><dl class="left">
     <dt>정비</dt><dd>${c.maintenance.map(unit).join(', ')||'없음'}</dd><dt>검사</dt><dd>${INSPECT[c.inspection]}</dd>
     <dt>주문 수락</dt><dd>새 주문 ${o.new_orders.length}건 중 ${c.accept_orders.length}건</dd><dt>자재 발주</dt><dd>${c.buy_material.toLocaleString()}개</dd></dl></div>`
@@ -146,25 +148,102 @@ function draw(){
     <details class="more"><summary>근거와 위험</summary><p>${esc(x.findings)}</p><p>${esc(x.risk)}</p></details></div></section>`).join('');
   chart();
 }
-// 그림: 설비 한 칸. 상태(run, fix, down, idle)와 생산량에 따라 움직임이 달라진다
-function bay(id,state,made,alarm){
-  const run=state==='run',down=state==='down',body=down?'#9aa5a8':'#f6bd3a',shade=down?'#7b878b':'#d4981a',n=Number(id.split('-')[1]);
-  const boxes=run?Array.from({length:Math.min(4,Math.ceil(made/25))},(_,i)=>`<g class="box" style="animation-delay:${-i}s"><g transform="translate(${215},136)"><rect width="22" height="20" rx="2" fill="#d99a5b"/><path d="M0 7h22M11 0v7" stroke="#a96d33" stroke-width="2"/></g></g>`).join(''):'';
-  const worker=run||state==='idle'?'':`<g transform="translate(296,112)"><path d="M6 74v-26h24v26" fill="#22414c"/><rect x="3" y="26" width="30" height="30" rx="7" fill="#e8703a"/><path d="M3 39h30" stroke="#ffe08a" stroke-width="4"/><circle cx="18" cy="15" r="11" fill="#f1c9a0"/><path d="M5 13a13 13 0 0 1 26 0z" fill="#fff"/><path d="M2 13h32" stroke="#fff" stroke-width="4" stroke-linecap="round"/><g class="wrench"><path d="M4 36L-18 18" stroke="#e8703a" stroke-width="8" stroke-linecap="round"/><path d="M-18 20L-30 4" stroke="#dfe7e9" stroke-width="6" stroke-linecap="round"/><circle cx="-32" cy="1" r="7" fill="none" stroke="#dfe7e9" stroke-width="5"/></g></g>`;
-  const teeth=Array.from({length:8},(_,i)=>`<rect x="-5" y="-25" width="10" height="50" rx="2" transform="rotate(${i*45})"/>`).join('');
-  return `<svg viewBox="0 0 400 215" aria-hidden="true"><rect width="400" height="215" fill="#2b525e"/>
-  <path d="M0 0h400v14H0z" fill="#1d404c"/><path d="M0 60h400M0 112h400" stroke="#33606d" stroke-width="2"/>
-  <g fill="#a9dbe6"><rect x="22" y="32" width="62" height="46" rx="3"/><rect x="316" y="32" width="62" height="46" rx="3"/></g><path d="M53 32v46M22 55h62M347 32v46M316 55h62" stroke="#1d404c" stroke-width="4"/>
-  <path d="M185 0v18" stroke="#14262d" stroke-width="3"/><path d="M165 30q20-24 40 0z" fill="#14262d"/>${run?'<path d="M165 30h40l70 130H95z" fill="#fff2b8" opacity=".13"/>':''}
-  <path d="M0 178h400v37H0z" fill="#93a9ae"/><path d="M0 181h400" stroke="#14262d" stroke-width="7"/><path d="M0 181h400" stroke="#f6bd3a" stroke-width="7" stroke-dasharray="14 14"/>
-  <rect y="156" width="400" height="13" rx="2" fill="#14262d"/><path class="${run?'belt':''}" d="M0 162h400" stroke="#6d868d" stroke-width="4" stroke-dasharray="10 10"/><path d="M40 169v12M360 169v12" stroke="#14262d" stroke-width="8"/>
-  ${boxes}
-  <g fill="${shade}"><rect x="128" y="46" width="22" height="30"/><rect x="104" y="72" width="140" height="102" rx="9"/></g><rect x="104" y="68" width="140" height="96" rx="9" fill="${body}"/>
-  <circle cx="146" cy="114" r="31" fill="#14262d"/><g transform="translate(146,114)"><g class="${run?'spin':''}" fill="${down?'#7b878b':'#dfe7e9'}">${teeth}<circle r="18"/><circle r="7" fill="#14262d"/></g></g>
-  <rect x="188" y="82" width="44" height="28" rx="3" fill="#14262d"/><text x="210" y="103" text-anchor="middle" font-size="19" font-weight="800" fill="${down?'#ff8d82':'#9ff0bd'}">${down?'!!':made}</text>
-  <text x="210" y="146" text-anchor="middle" font-size="30" font-weight="800" fill="#14262d">${n}</text>
-  <rect x="215" y="56" width="10" height="12" fill="#14262d"/><circle class="${down||alarm?'blink':''}" cx="220" cy="48" r="10" fill="${down?'#ff5a4d':alarm||!run?'#ffb02e':'#4fd98a'}" stroke="#14262d" stroke-width="3"/>
-  ${down?'<g fill="#dbe3e5"><circle class="smoke" cx="139" cy="36" r="13"/><circle class="smoke" style="animation-delay:-.8s" cx="130" cy="34" r="11"/><circle class="smoke" style="animation-delay:-1.6s" cx="149" cy="32" r="12"/></g>':''}${worker}</svg>`;
+// 그림: 비스듬히 내려다본 공장 바닥 한 장. 바닥 칸 (x, y)와 높이 z를 화면 좌표로 바꿔 그린다
+const TW=30,TH=15,OX=292,OY=150,MX=[3.4,6.9,10.4],GX=16,GY=9;
+const P=(x,y,z=0)=>[OX+(x-y)*TW,OY+(x+y)*TH-z],pt=a=>a.map(p=>p.map(v=>v.toFixed(1)).join(',')).join(' ');
+const poly=(a,fill,more='')=>`<polygon points="${pt(a)}" fill="${fill}" ${more}/>`;
+// 상자 하나: 윗면, 앞면(왼쪽 아래), 옆면(오른쪽 아래)만 보인다. c = [윗면, 앞면, 옆면]
+function cube(x,y,z,w,d,h,c,more=''){
+  return `<g ${more}>${poly([P(x,y+d,z),P(x+w,y+d,z),P(x+w,y+d,z+h),P(x,y+d,z+h)],c[1])}${poly([P(x+w,y,z),P(x+w,y+d,z),P(x+w,y+d,z+h),P(x+w,y,z+h)],c[2])}${poly([P(x,y,z+h),P(x+w,y,z+h),P(x+w,y+d,z+h),P(x,y+d,z+h)],c[0])}</g>`;
+}
+const CRATE=['#ecbd86','#d99a5b','#b97a3e'],STEEL=['#5b7880','#3d5b64','#2c4850'];
+const textW=s=>[...s].reduce((a,ch)=>a+(ch.charCodeAt(0)>255?15.5:9),0);
+// 말풍선 이름표. p는 꼬리 끝이 가리키는 점
+function tag([x,y],text,bg='#173540',fg='#fff'){
+  const w=textW(text)+24;
+  return `<g transform="translate(${x.toFixed(1)},${y.toFixed(1)})"><rect x="${-w/2}" y="-35" width="${w}" height="28" rx="14" fill="${bg}" stroke="#fff" stroke-width="2"/><path d="M-6 -8l6 8 6-8z" fill="${bg}"/><text y="-15.500" text-anchor="middle" font-size="15" font-weight="700" fill="${fg}">${esc(text)}</text></g>`;
+}
+// 작업자 로봇. 발끝이 (x, y)
+function worker([x,y]){
+  return `<g transform="translate(${x.toFixed(1)},${y.toFixed(1)})"><path d="M-7 0v-14M7 0v-14" stroke="#22414c" stroke-width="6" stroke-linecap="round"/><rect x="-12" y="-36" width="24" height="24" rx="6" fill="#e8703a"/><path d="M-12 -26h24" stroke="#ffe08a" stroke-width="3"/><rect x="-11" y="-56" width="22" height="18" rx="6" fill="#dbe6e9"/><rect x="-7" y="-51" width="14" height="7" rx="3.500" fill="#14262d"/><circle cx="-3" cy="-47.500" r="1.800" fill="#9ff0bd"/><circle cx="3" cy="-47.500" r="1.800" fill="#9ff0bd"/><path d="M-12 -55a12 10 0 0 1 24 0z" fill="#f6bd3a"/><path d="M-14 -55h28" stroke="#f6bd3a" stroke-width="3" stroke-linecap="round"/><g class="wrench"><path d="M-10 -28l-14 -12" stroke="#e8703a" stroke-width="6" stroke-linecap="round"/><path d="M-24 -40l-6 -10" stroke="#dfe7e9" stroke-width="4" stroke-linecap="round"/><circle cx="-31" cy="-53" r="4.500" fill="none" stroke="#dfe7e9" stroke-width="3.500"/></g></g>`;
+}
+// 설비 한 대. state = run, fix, down, idle
+function machine(x,y,n,state,made,alarm){
+  const down=state==='down',run=state==='run';
+  const body=down?['#b9c3c6','#9aa5a8','#7b878b']:['#ffd978','#f6bd3a','#d4981a'];
+  const lamp=down?'#ff5a4d':alarm||!run?'#ffb02e':'#4fd98a';
+  let g=cube(x,y,0,2,2,8,['#2c4850','#14262d','#0e1d22'])+cube(x+.12,y+.12,8,1.76,1.76,60,body);
+  // 앞면 계기판과 큰 번호
+  g+=poly([P(x+.95,y+1.88,26),P(x+1.65,y+1.88,26),P(x+1.65,y+1.88,52),P(x+.95,y+1.88,52)],'#14262d');
+  const [sx,sy]=P(x+1.3,y+1.88,39);g+=`<text x="${sx}" y="${sy+6}" text-anchor="middle" font-size="16" font-weight="800" fill="${down?'#ff8d82':'#9ff0bd'}">${down?'!!':made}</text>`;
+  const [nx,ny]=P(x+.5,y+1.88,36);g+=`<text x="${nx}" y="${ny+10}" text-anchor="middle" font-size="28" font-weight="800" fill="#14262d">${n}</text>`;
+  // 위의 재료 투입구와 도는 팬
+  g+=cube(x+.35,y+.3,68,.7,.7,20,down?['#a7b2b5','#8a9699','#6f7b7f']:['#f2c75a','#d4981a','#b07c12']);
+  const [fx,fy]=P(x+1.35,y+1.35,68);
+  const blades=Array.from({length:4},(_,i)=>`<rect x="-3" y="-13" width="6" height="26" rx="3" transform="rotate(${i*45})"/>`).join('');
+  g+=`<g transform="translate(${fx},${fy}) scale(1,.5)"><circle r="16" fill="#14262d"/><g class="${run?'spin':''}" fill="${down?'#7b878b':'#dfe7e9'}">${blades}<circle r="5" fill="#14262d"/></g></g>`;
+  // 경광등
+  const [lx,ly]=P(x+1.6,y+.4,68);
+  g+=`<path d="M${lx} ${ly}v-22" stroke="#14262d" stroke-width="3"/><circle class="${down||alarm?'blink':''}" cx="${lx}" cy="${ly-28}" r="8" fill="${lamp}" stroke="#14262d" stroke-width="2.500"/>`;
+  if(down){const [cx,cy]=P(x+.7,y+.6,92);g+=`<g fill="#dbe3e5">${[0,-.8,-1.6].map((t,i)=>`<circle class="smoke" style="animation-delay:${t}s" cx="${cx+i*9-9}" cy="${cy-i*2}" r="${11+i}"/>`).join('')}</g>`}
+  return g;
+}
+// 회의실: 담당 AI들, AI 하나, 또는 규칙 제어반
+function office(d){
+  const ops=Object.keys(d.opinions||{}),ai=d.analysis!=null;
+  const who=ops.length?[...ops.map(k=>HAT[k]||'#7d949b'),'#2a78d6']:[ai?'#2a78d6':null];
+  let g=cube(1,7.6,0,2.9,.75,22,['#a27b55','#8a6a4a','#6e5238']);
+  const backs=who.map((h,i)=>{const [x,y]=P(who.length>1?1.3+i*2.3/(who.length-1):2.4,7.4,22);
+    return `<svg x="${(x-22).toFixed(1)}" y="${(y-50).toFixed(1)}" width="44" height="44" viewBox="0 0 72 72">${face(h).replace(/^<svg[^>]*>|<\/svg>$/g,'')}</svg>`}).join('');
+  const [tx,ty]=P(2.45,7.95,84);
+  return backs+g+tag([tx,ty],ops.length?'AI 팀 회의':ai?'AI 공장장':'규칙 제어반','#2a78d6');
+}
+function scene(d){
+  const o=d.observation,c=d.decision,r=d.result,ids=Object.keys(o.equipment);
+  let g='';
+  for(let x=0;x<GX;x++)for(let y=0;y<GY;y++)g+=poly([P(x,y),P(x+1,y),P(x+1,y+1),P(x,y+1)],(x+y)%2?'#c3d2d4':'#cfdcde');
+  // 뒤쪽 벽 두 면과 창문
+  g+=poly([P(0,0),P(0,GY),P(0,GY,100),P(0,0,100)],'#22454f')+poly([P(0,0),P(GX,0),P(GX,0,100),P(0,0,100)],'#2b525e');
+  g+=poly([P(0,0,100),P(GX,0,100),P(GX,-.25,100),P(0,-.25,100)],'#1a3740')+poly([P(0,0,100),P(0,GY,100),P(-.25,GY,100),P(-.25,0,100)],'#1a3740');
+  for(const wx of [3,6.5,10,13.5])g+=poly([P(wx,0,48),P(wx+1.5,0,48),P(wx+1.5,0,86),P(wx,0,86)],'#a9dbe6')+`<path d="M${P(wx+.75,0,48)} L${P(wx+.75,0,86)} M${P(wx,0,67)} L${P(wx+1.5,0,67)}" stroke="#22454f" stroke-width="3" fill="none"/>`;
+  for(const wy of [2,5.5])g+=poly([P(0,wy,48),P(0,wy+1.4,48),P(0,wy+1.4,86),P(0,wy,86)],'#94c6d1');
+  // 노란 안전선
+  g+=`<path d="M${P(.2,6.4)} L${P(GX-.2,6.4)}" stroke="#f6bd3a" stroke-width="4" stroke-dasharray="12 9" fill="none"/>`;
+  // 재료 창고: 상자 하나에 120개쯤
+  const mat=Math.min(9,Math.ceil(o.material/120));
+  g+=cube(.35,1,0,1.6,3.1,6,STEEL);
+  for(let col=0;col<3;col++)for(let lv=0;lv<3;lv++)if(col*3+lv<mat)g+=cube(.55,1.2+col*.98,6+lv*24,1.2,.82,22,CRATE);
+  g+=tag(P(1.15,1.1,108),`재료 ${o.material.toLocaleString()}개`);
+  // 설비 세 대
+  const states=ids.map(id=>{const m=o.equipment[id],broke=r.events.some(e=>e.type==='breakdown'&&e.equipment_id===id);
+    return broke||!m.available?'down':c.maintenance.includes(id)?'fix':c.production[id]>0?'run':'idle'});
+  ids.forEach((id,i)=>{g+=machine(MX[i],1.55,Number(id.split('-')[1]),states[i],r.produced[id]??0,o.equipment[id].wear_alarm);
+    if(states[i]==='fix'||states[i]==='down')g+=worker(P(MX[i]+2.55,3))});
+  // 컨베이어와 그 위를 지나가는 제품 상자
+  g+=cube(2.8,4.3,0,10.6,.8,16,['#3d5b64','#22414c','#14262d']);
+  const running=states.includes('run'),[ax,ay]=P(3,4.45,16),[bx,by]=P(13,4.45,16);
+  g+=`<path class="${running?'belt':''}" d="M${P(2.8,4.7,16)} L${P(13.4,4.7,16)}" stroke="#6d868d" stroke-width="4" stroke-dasharray="10 10" fill="none"/>`;
+  const made=Object.values(r.produced).reduce((a,x)=>a+x,0),nbox=running?Math.min(6,Math.ceil(made/45)):0,still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const small=cube(0,0,0,.5,.5,14,CRATE).replace(/points="([^"]+)"/g,(_,s)=>`points="${s.split(' ').map(q=>{const [u,v]=q.split(',').map(Number);return (u-OX).toFixed(1)+','+(v-OY).toFixed(1)}).join(' ')}"`);
+  for(let i=0;i<nbox;i++){const f=i/nbox;
+    g+=`<g transform="translate(${(ax+(bx-ax)*f).toFixed(1)},${(ay+(by-ay)*f).toFixed(1)})">${still?small:`<g>${small}<animateMotion dur="6s" repeatCount="indefinite" begin="${(-6*f).toFixed(2)}s" path="M${(-(bx-ax)*f).toFixed(1)},${(-(by-ay)*f).toFixed(1)} L${((bx-ax)*(1-f)).toFixed(1)},${((by-ay)*(1-f)).toFixed(1)}"/></g>`}</g>`}
+  // 제품 창고
+  const stock=Math.min(8,Math.ceil(o.product_stock/40));
+  g+=cube(14,1.2,0,1.8,1.8,6,STEEL);
+  for(let col=0;col<2;col++)for(let row=0;row<2;row++)for(let lv=0;lv<2;lv++)if(lv*4+col*2+row<stock)g+=cube(14.1+row*.85,1.3+col*.85,6+lv*22,.75,.75,20,CRATE);
+  g+=tag(P(15.6,3.6,4),`제품 ${o.product_stock.toLocaleString()}개`);
+  // 출하 트럭
+  if(r.shipped>0){
+    g+=cube(12.6,7.25,10,1.75,.95,48,['#ffffff','#e6eef0','#c4d2d5'])+cube(14.35,7.25,8,.7,.95,36,['#5a9ae6','#2a78d6','#1d5ba8']);
+    g+=poly([P(15.05,7.35,22),P(15.05,8.1,22),P(15.05,8.1,38),P(15.05,7.35,38)],'#bfe3ee');
+    for(const wx of [13,13.9,14.7]){const [x,y]=P(wx,8.2,8);g+=`<ellipse cx="${x}" cy="${y}" rx="8" ry="9" fill="#14262d"/><ellipse cx="${x}" cy="${y}" rx="3" ry="3.500" fill="#93a9ae"/>`}
+    g+=tag(P(13.9,7.8,64),`출하 ${r.shipped.toLocaleString()}개`,'#0a7040');
+  }else g+=poly([P(12.6,7.25),P(15.05,7.25),P(15.05,8.2),P(12.6,8.2)],'none','stroke="#7d949b" stroke-width="2" stroke-dasharray="6 5"')+tag(P(13.8,7.7,8),'출하 없음','#7d898d');
+  g+=office(d);
+  // 설비 이름표는 맨 위에 그려 다른 그림에 가리지 않게 한다
+  ids.forEach((id,i)=>{const s=states[i],[t,bg]={run:[`가동 ${r.produced[id]??0}개`,'#0a7040'],fix:['정비 중','#a87508'],down:['고장','#c4302b'],idle:['쉼','#7d898d']}[s];
+    g+=tag(P(MX[i]+1,2.55,124),`${unit(id)} · ${t}`,bg)});
+  return g;
 }
 // 그림: 안전모를 쓴 로봇(AI)과 제어반(규칙)
 function face(hat){
