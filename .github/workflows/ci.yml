@@ -231,14 +231,14 @@ jobs:
 
   docker-build:
     runs-on: ubuntu-24.04
-    needs: [test, anomaly-worker-test, vision-worker-test, chart]
+    needs: [test, anomaly-worker-test, vision-worker-test, factory-game-test, chart]
     # main 푸시 때만 GHCR에 올린다 (PR은 빌드만 확인). 서버(Oracle Cloud A1)가 ARM이라 amd64·arm64 둘 다 빌드
     permissions:
       contents: read
       packages: write
     strategy:
       matrix:
-        image: [api, anomaly-worker, vision-worker]
+        image: [api, anomaly-worker, vision-worker, factory-game]
     steps:
       - uses: actions/checkout@v7
 

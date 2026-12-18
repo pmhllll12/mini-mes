@@ -78,3 +78,13 @@ ingress:
     # 터널을 거치면 출발지가 모두 cloudflared라, Cloudflare가 넣는 실제 방문자 IP로 제한
     # (origin은 터널로만 접근 가능하고 Cloudflare가 이 헤더를 덮어쓰므로 방문자가 위조할 수 없음)
     sourceHeader: Cf-Connecting-Ip
+
+# AI 공장장 게임 실시간 리그 - 공개 주소는 tunnel.sh GAME_HOST로 Cloudflare Tunnel에 붙인다
+factoryGame:
+  enabled: true
+  image:
+    repository: ghcr.io/pmhllll12/mini-mes-factory-game
+    tag: latest
+    pullPolicy: Always
+  publicUrl: https://factory.pmhllll12.cloud
+  allowedHosts: factory.pmhllll12.cloud
