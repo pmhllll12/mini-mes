@@ -1,0 +1,104 @@
+{{- if .Values.factoryGame.enabled }}
+# AI 공장장 게임 실시간 리그 (factory-game/live_server.py). mini-mes DB·API와 연결하지 않는 독립 서비스
+# 상태(참가자·결정 목록)는 PVC의 /data/state.json. 한 프로세스가 서버 시계를 돌리므로 replicas 1 + Recreate
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "mini-mes.fullname" . }}-factory-game
+  labels:
+    {{- include "mini-mes.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ .Values.factoryGame.storage }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "mini-mes.fullname" . }}-factory-game
+  labels:
+    {{- include "mini-mes.labels" . | nindent 4 }}
+    app.kubernetes.io/component: factory-game
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "mini-mes.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: factory-game
+  template:
+    metadata:
+      labels:
+        {{- include "mini-mes.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: factory-game
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: factory-game
+          image: "{{ .Values.factoryGame.image.repository }}:{{ .Values.factoryGame.image.tag }}"
+          imagePullPolicy: {{ .Values.factoryGame.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8090
+          env:
+            - name: FACTORY_SEED
+              value: {{ .Values.factoryGame.seed | quote }}
+            - name: DAY_SECONDS
+              value: {{ .Values.factoryGame.daySeconds | quote }}
+            - name: MAX_PLAYERS
+              value: {{ .Values.factoryGame.maxPlayers | quote }}
+            - name: PUBLIC_URL
+              value: {{ .Values.factoryGame.publicUrl | quote }}
+            # MCP 요청의 Host 헤더 허용 목록 (DNS 리바인딩 방지). 비우면 localhost만 통과
+            - name: ALLOWED_HOSTS
+              value: {{ .Values.factoryGame.allowedHosts | quote }}
+          readinessProbe:
+            httpGet: { path: /api/live, port: http }
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: { port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          {{- with .Values.factoryGame.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "mini-mes.fullname" . }}-factory-game
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "mini-mes.fullname" . }}-factory-game
+  labels:
+    {{- include "mini-mes.labels" . | nindent 4 }}
+    app.kubernetes.io/component: factory-game
+spec:
+  selector:
+    {{- include "mini-mes.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: factory-game
+  ports:
+    - name: http
+      port: 8090
+      targetPort: http
+{{- end }}

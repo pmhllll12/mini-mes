@@ -176,6 +176,9 @@ python factory-game/live_server.py        # http://127.0.0.1:8090
 | `PUBLIC_URL` | (요청 주소) | 화면에 보여 줄 접속 주소 |
 | `ALLOWED_HOSTS` | (localhost만) | 공개 도메인, 쉼표로 구분 |
 | `HOST`, `PORT` | 127.0.0.1, 8090 | 서버 주소 |
+| `LOG_DIR` | `logs/live` | 끝난 판 기록 위치 |
+
+서버에는 Docker 이미지(`factory-game/Dockerfile`)와 Helm 차트의 `factoryGame`으로 올리고, `infra/k3s/tunnel.sh`에 `GAME_HOST`를 주면 같은 Cloudflare 터널로 공개됩니다.
 
 ## 파일
 

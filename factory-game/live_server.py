@@ -9,7 +9,7 @@ AI 공장장 게임 실시간 서버 - 웹 화면 + MCP(Streamable HTTP) + 서�
 - POST /mcp         AI가 접속하는 MCP. 토큰은 Authorization: Bearer <토큰> 또는 주소의 ?token=<토큰>
 - 서버 시계가 DAY_SECONDS마다 모든 공장을 하루씩 넘긴다 (live.League)
 
-환경 변수: FACTORY_SEED(1), DAY_SECONDS(120), STATE_FILE(logs/live/state.json), PUBLIC_URL(화면의 접속 안내용),
+환경 변수: FACTORY_SEED(1), DAY_SECONDS(120), STATE_FILE(logs/live/state.json), LOG_DIR(logs/live, 끝난 판 기록), PUBLIC_URL(화면의 접속 안내용),
           ALLOWED_HOSTS(쉼표, 비우면 localhost만 — DNS 리바인딩 방지), MAX_PLAYERS(50), HOST(127.0.0.1), PORT(8090)
 실행: python factory-game/live_server.py   (pip install -r factory-game/requirements-mcp.txt)
 """
@@ -266,7 +266,7 @@ def main() -> None:
     env = os.environ.get
     league = League(seed=int(env("FACTORY_SEED", "1")), day_seconds=float(env("DAY_SECONDS", "120")),
                     state_file=Path(env("STATE_FILE", str(HERE / "logs" / "live" / "state.json"))),
-                    log_dir=HERE / "logs" / "live", max_players=int(env("MAX_PLAYERS", "50")))
+                    log_dir=Path(env("LOG_DIR", str(HERE / "logs" / "live"))), max_players=int(env("MAX_PLAYERS", "50")))
     hosts = [h.strip() for h in env("ALLOWED_HOSTS", "").split(",") if h.strip()]
     app = create_app(league, env("PUBLIC_URL", ""), hosts)
     uvicorn.run(app, host=env("HOST", "127.0.0.1"), port=int(env("PORT", "8090")), log_level="info")
