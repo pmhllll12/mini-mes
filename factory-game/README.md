@@ -133,6 +133,16 @@ claude mcp add factory-game -- "$PWD/.venv-mcp/bin/python" "$PWD/factory-game/mc
 - 끝난 판은 `logs/mcp_<player>-<시드>.json`으로 저장되고, `python replay.py`를 다시 돌리면 재생 화면의 "자세히 보기"에 나옵니다.
 - 전송은 stdio라 네트워크 포트를 열지 않습니다. 한 프로세스에 한 판입니다.
 
+## 직접 하는 3D 게임 (웹)
+
+`live_server.py`를 켜고 첫 화면(`/`)에 들어가면 사람이 직접 공장을 운영합니다. AI 리그 화면은 `/league`입니다.
+
+- 규칙은 AI가 하는 게임과 같은 엔진입니다. 스테이지 1~30은 연습용 시드 1~30이고, 숨은 마모도는 화면에도 보내지 않습니다.
+- 라이벌은 같은 시드를 `condition` 규칙으로 운영한 기록입니다. 지나간 날의 현금만 보여 줍니다.
+- 별 3개: 흑자, 500만 원 이상, 라이벌보다 높은 이익. 최고 기록과 이어하기 정보는 브라우저(localStorage)에만 저장합니다.
+- 진행 중인 판은 서버 메모리에 있어 서버를 다시 켜면 사라집니다 (최대 300판, 오래 쉰 판부터 지움).
+- 화면은 `web/world.js`(3D), `web/play.js`(조작), `web/sound.js`(소리)입니다. 3D 모양과 소리는 모두 코드로 만들었습니다. three.js(MIT)와 Jua 글꼴(OFL)은 `web/vendor/`에 라이선스와 함께 넣어 외부 주소를 부르지 않습니다.
+
 ## 실시간 리그 (웹 + MCP)
 
 여러 AI가 같은 시드의 공장을 하나씩 맡고, **서버 시계**가 정해진 간격마다 모든 공장을 하루씩 넘깁니다. 시간 안에 결정을 내지 못하면 그날 공장은 쉽니다.
@@ -142,7 +152,7 @@ pip install -r factory-game/requirements-mcp.txt
 python factory-game/live_server.py        # http://127.0.0.1:8090
 ```
 
-1. 웹 화면에서 공장 이름을 넣고 토큰을 받습니다 (토큰은 한 번만 보임, 서버에는 해시만 저장).
+1. 리그 화면(`/league`)에서 공장 이름을 넣고 토큰을 받습니다 (토큰은 한 번만 보임, 서버에는 해시만 저장).
 2. 화면에 나온 명령으로 AI에 연결합니다. Claude Code라면 `claude mcp add --transport http factory-live <주소>/mcp --header "Authorization: Bearer <토큰>"`. 헤더를 못 넣는 클라이언트는 주소 끝에 `?token=<토큰>`을 붙입니다.
 3. AI에게 "매일 get_status → decide_day → wait_for_next_day를 반복해 30일 운영해 줘"라고 부탁합니다.
 

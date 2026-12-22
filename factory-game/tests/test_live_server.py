@@ -41,7 +41,7 @@ def server():
 
 def test_page_join_and_live(server):
     url, _ = server
-    assert "AI 공장장 리그" in httpx2.get(url + "/").text
+    assert "AI 공장장 리그" in httpx2.get(url + "/league").text
     assert "function scene" in httpx2.get(url + "/static/scene.js").text
     bad = httpx2.post(url + "/api/join", json={"name": "x"})
     assert bad.status_code == 400 and "2~16자" in bad.json()["error"]
@@ -49,6 +49,25 @@ def test_page_join_and_live(server):
     live = httpx2.get(url + "/api/live").json()
     assert live["mcp_url"] == url + "/mcp"
     assert [f["name"] for f in live["factories"]] == ["테스트 AI"] and token not in str(live)
+
+
+def test_solo_play_over_http(server):
+    url, _ = server
+    assert "play.js" in httpx2.get(url + "/").text
+    assert httpx2.get(url + "/static/vendor/three.module.min.js").status_code == 200
+    assert httpx2.get(url + "/static/live.html").status_code == 404
+    assert httpx2.get(url + "/static/..%2Fengine.py").status_code == 404
+    assert httpx2.post(url + "/api/play", json={"stage": 1001}).status_code == 400
+    assert httpx2.post(url + "/api/play", content=b"[1]").status_code == 400
+    game = httpx2.post(url + "/api/play", json={"stage": 3}).json()
+    where = f"{url}/api/play/{game['id']}"
+    bad = httpx2.post(where, json={"production": {"EQ-001": 999}})
+    assert bad.status_code == 400 and "EQ-001" in bad.json()["error"]
+    assert httpx2.post(where, content=b"x" * 20_000).status_code == 400
+    ok = httpx2.post(where, json={"production": {"EQ-001": 50}}).json()
+    assert ok["today"]["day"] == 2 and len(ok["rival_cash"]) == 1
+    assert len(httpx2.get(where).json()["history"]) == 1
+    assert httpx2.get(url + "/api/play/none").status_code == 404
 
 
 @pytest.mark.anyio

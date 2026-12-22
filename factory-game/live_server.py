@@ -1,7 +1,9 @@
 """
 AI 공장장 게임 실시간 서버 - 웹 화면 + MCP(Streamable HTTP) + 서버 시계
 
-- GET  /            실시간 화면 (순위표, 공장 그림, 참가 신청)
+- GET  /            사람이 직접 하는 3D 게임 (web/play.html)
+- POST /api/play            스테이지(시드) → 새 판, GET /api/play/{id} 이어하기, POST /api/play/{id} 하루 결정
+- GET  /league      AI 리그 실시간 화면 (순위표, 공장 그림, 참가 신청)
 - GET  /api/live    화면이 몇 초마다 읽는 현황 JSON (토큰 없음)
 - POST /api/join    이름 → 토큰 발급 (IP당 10분에 3번)
 - POST /mcp         AI가 접속하는 MCP. 토큰은 Authorization: Bearer <토큰> 또는 주소의 ?token=<토큰>
@@ -35,9 +37,16 @@ from starlette.routing import Route
 import mcp_server
 from live import League
 from session import GameError
+from solo import SoloGames
 
 HERE = Path(__file__).parent
 WEB = HERE / "web"
+STATIC = {                                 # /static/으로 내보내는 파일은 여기 적은 것뿐이다
+    "scene.js": "text/javascript", "play.js": "text/javascript", "world.js": "text/javascript",
+    "sound.js": "text/javascript", "play.css": "text/css", "vendor/three.module.min.js": "text/javascript",
+    "vendor/jua-korean.woff2": "font/woff2", "vendor/jua-latin.woff2": "font/woff2",
+}
+MAX_BODY = 10_000                          # 결정 JSON 한 건의 최대 바이트
 logger = logging.getLogger("factory-game-live")
 
 INSTRUCTIONS = (
@@ -164,6 +173,7 @@ def client_ip(request: Request) -> str:
 def create_app(league: League, public_url: str = "", allowed_hosts: Optional[list] = None,
                run_clock: bool = True) -> Starlette:
     live, limit = Live(league), JoinLimit()
+    solo, solo_limit = SoloGames(), JoinLimit(n=30)
     if allowed_hosts:
         security = TransportSecuritySettings(enable_dns_rebinding_protection=True, allowed_hosts=allowed_hosts,
                                              allowed_origins=[f"https://{h}" for h in allowed_hosts])
@@ -174,10 +184,48 @@ def create_app(league: League, public_url: str = "", allowed_hosts: Optional[lis
     manager = StreamableHTTPSessionManager(app=create_mcp(live), security_settings=security, max_sessions=200)
 
     async def page(request: Request) -> Response:
-        return FileResponse(WEB / "live.html", headers={"Cache-Control": "no-cache"})
+        name = "live.html" if request.url.path == "/league" else "play.html"
+        return FileResponse(WEB / name, headers={"Cache-Control": "no-cache"})
 
-    async def scene_js(request: Request) -> Response:
-        return FileResponse(WEB / "scene.js", media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+    async def static(request: Request) -> Response:
+        name = request.path_params["name"]
+        if name not in STATIC:
+            return Response(status_code=404)
+        cache = "public, max-age=604800" if name.startswith("vendor/") else "no-cache"
+        return FileResponse(WEB / name, media_type=STATIC[name], headers={"Cache-Control": cache})
+
+    async def read_json(request: Request) -> dict:
+        body = b""
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > MAX_BODY:
+                raise GameError("보낸 내용이 너무 큽니다")
+        try:
+            data = json.loads(body)
+        except (ValueError, RecursionError):
+            data = None
+        if not isinstance(data, dict):
+            raise GameError("JSON 객체로 보내 주세요")
+        return data
+
+    async def play_new(request: Request) -> Response:
+        if not solo_limit.allow(client_ip(request)):
+            return JSONResponse({"error": "새 판을 너무 자주 시작했습니다. 잠시 뒤 다시 해 주세요."}, status_code=429)
+        try:
+            return JSONResponse(solo.new((await read_json(request)).get("stage")))
+        except GameError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+
+    async def play_game(request: Request) -> Response:
+        game_id = request.path_params["game_id"]
+        try:
+            if request.method == "POST":
+                return JSONResponse(solo.decide(game_id, await read_json(request)))
+            return JSONResponse(solo.state(game_id))
+        except KeyError:
+            return JSONResponse({"error": "저장된 판이 없습니다. 새로 시작해 주세요."}, status_code=404)
+        except GameError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
 
     async def api_live(request: Request) -> Response:
         return JSONResponse({**league.snapshot(), "mcp_url": (public_url or str(request.base_url).rstrip("/")) + "/mcp"})
@@ -203,7 +251,9 @@ def create_app(league: League, public_url: str = "", allowed_hosts: Optional[lis
             tg.cancel_scope.cancel()
 
     app = Starlette(routes=[
-        Route("/", page), Route("/static/scene.js", scene_js),
+        Route("/", page), Route("/league", page), Route("/static/{name:path}", static),
+        Route("/api/play", play_new, methods=["POST"]),
+        Route("/api/play/{game_id}", play_game, methods=["GET", "POST"]),
         Route("/api/live", api_live), Route("/api/join", api_join, methods=["POST"]),
         Route("/mcp", StreamableHTTPASGIApp(manager)),
     ], lifespan=lifespan)

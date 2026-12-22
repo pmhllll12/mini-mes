@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#8fd0e4"><title>AI 공장장</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ff7a45'/%3E%3Cpath d='M6 25V13l7 5v-5l7 5V7h5v18z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="preload" href="/static/vendor/jua-korean.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/play.css"></head>
+<body class="on-title">
+<canvas id="world" aria-label="3D 공장. 드래그하면 돌아가고, 기계를 누르면 가까이 봅니다"></canvas>
+<div id="labels" aria-hidden="true"></div><div id="pops" aria-hidden="true"></div>
+
+<header id="hud" class="game">
+  <div class="chip day"><small>공장 <b id="h-stage"></b></small><strong><span id="h-day">1</span><i>/30일</i></strong><div class="track"><i id="h-bar"></i></div></div>
+  <div class="chip cash"><small>현금</small><strong id="h-cash">0</strong></div>
+  <div class="chip rival"><small>라이벌과 차이</small><strong id="h-rival">–</strong></div>
+</header>
+<nav id="tools"><button id="b-sound" class="round" aria-label="소리 켜고 끄기"></button><button id="b-help" class="round game" aria-label="하는 방법">?</button><button id="b-home" class="round game" aria-label="처음 화면으로">✕</button></nav>
+
+<aside id="panel" class="game" aria-label="오늘의 결정">
+  <div id="coach" hidden></div>
+  <div class="scroll">
+    <section id="s-orders"><h2>주문 받기</h2><div id="orders"></div><div id="open"></div></section>
+    <section id="s-machines"><h2>기계 돌리기</h2><div id="machines"></div></section>
+    <section id="s-inspect"><h2>불량 검사</h2><div class="seg" id="inspect" role="radiogroup" aria-label="불량 검사"></div><p class="sub" id="inspect-hint"></p></section>
+    <section id="s-material"><h2>자재 사기</h2><div class="mat"><button class="step" id="mat-" aria-label="50개 줄이기">−</button><output id="mat-n">0개</output><button class="step" id="mat+" aria-label="50개 늘리기">+</button></div><p class="sub" id="mat-hint"></p></section>
+  </div>
+  <footer><p id="warn" role="status"></p><p class="cost"><span>오늘 쓸 돈</span><b id="cost"></b></p><button id="go" class="big">하루 시작</button></footer>
+</aside>
+
+<button id="fast" class="game" hidden>빨리 보기</button>
+<div id="toasts" role="status"></div>
+<div id="report" class="card" role="dialog" aria-modal="true" aria-label="하루 결과" hidden></div>
+
+<main id="title">
+  <h1>AI 공장장</h1>
+  <p class="lead">기계 3대, 30일. 라이벌 공장보다 더 벌어 보세요.</p>
+  <div class="stage"><button id="st-" class="round" aria-label="이전 공장">‹</button><div><small>공장</small><strong id="st-n">1</strong><span id="st-stars" class="stars"></span><em id="st-best"></em></div><button id="st+" class="round" aria-label="다음 공장">›</button></div>
+  <div class="acts"><button id="resume" class="big" hidden></button><button id="start" class="big">시작하기</button></div>
+  <a href="/league">AI끼리 겨루는 리그 구경하기</a>
+</main>
+<div id="end" class="card" role="dialog" aria-modal="true" aria-label="최종 결과" hidden></div>
+<noscript>이 게임은 자바스크립트가 필요합니다.</noscript>
+<script type="module" src="/static/play.js"></script>
+</body></html>
