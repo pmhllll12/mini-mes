@@ -65,6 +65,10 @@ spec:
             - name: GRAFANA_PUBLIC_URL   # 채팅 화면의 대시보드 링크
               value: "https://{{ .Values.ingress.host }}/grafana/"
             {{- end }}
+            {{- if and .Values.factoryGame.enabled .Values.factoryGame.publicUrl }}
+            - name: GAME_PUBLIC_URL      # 메뉴의 AI 공장장 게임 링크
+              value: {{ .Values.factoryGame.publicUrl | quote }}
+            {{- end }}
             {{- if .Values.rag.enabled }}
             # RAG 문서 검색 - 모델은 PVC에 kubectl cp (values.yaml rag 주석)
             {{- include "mini-mes.ragEnv" . | nindent 12 }}

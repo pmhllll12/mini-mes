@@ -312,9 +312,16 @@ def test_allowed_providers_rejects_others(no_keys, monkeypatch):
     assert e.value.status_code == 403
 
 
+def test_game_link_only_with_address():
+    assert main.game_link("") == "" and main.game_link("javascript:alert(1)") == ""
+    assert 'href="https://game.example.com"' in main.game_link(" https://game.example.com ")
+    assert '"><script>' not in main.game_link('https://x"><script>')
+
+
 def test_chat_page_is_served(client):
     res = client.get("/chat")
     assert res.status_code == 200 and "/query" in res.text and "__GRAFANA_URL__" not in res.text
+    assert "__GAME_LINK__" not in res.text
     assert client.get("/", follow_redirects=False).headers["location"] == "/chat"
     assert "/static/intro.js" in res.text and "/static/intro.css" in res.text
     for path in ("/static/intro.js", "/static/intro.css"):

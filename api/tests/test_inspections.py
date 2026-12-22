@@ -145,7 +145,7 @@ def test_inspect_page_is_served(client, monkeypatch):
     monkeypatch.setenv("INSPECTION_PRODUCT_TYPES", "metal_nut,screw")
     res = client.get("/inspect")
     assert res.status_code == 200
-    assert "__PRODUCT_TYPES__" not in res.text and "__GRAFANA_URL__" not in res.text
+    assert "__PRODUCT_TYPES__" not in res.text and "__GRAFANA_URL__" not in res.text and "__GAME_LINK__" not in res.text
     assert 'const PRODUCT_TYPES = ["metal_nut", "screw"];' in res.text
     assert "/inspections" in res.text
     assert 'href="/inspect"' in client.get("/chat").text
