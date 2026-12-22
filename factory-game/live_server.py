@@ -9,11 +9,12 @@ AI 공장장 게임 실시간 서버 - 웹 화면 + MCP(Streamable HTTP) + 서�
 - POST /mcp         AI가 접속하는 MCP. 토큰은 Authorization: Bearer <토큰> 또는 주소의 ?token=<토큰>
 - 서버 시계가 DAY_SECONDS마다 모든 공장을 하루씩 넘긴다 (live.League)
 
-환경 변수: FACTORY_SEED(1), DAY_SECONDS(120), STATE_FILE(logs/live/state.json), LOG_DIR(logs/live, 끝난 판 기록), PUBLIC_URL(화면의 접속 안내용),
+환경 변수: FACTORY_SEED(1), DAY_SECONDS(120), STATE_FILE(logs/live/state.json), LOG_DIR(logs/live, 끝난 판 기록), PUBLIC_URL(화면의 접속 안내용), MES_PUBLIC_URL(첫 화면의 mini-mes 링크, 비우면 숨김),
           ALLOWED_HOSTS(쉼표, 비우면 localhost만 — DNS 리바인딩 방지), MAX_PLAYERS(50), HOST(127.0.0.1), PORT(8090)
 실행: python factory-game/live_server.py   (pip install -r factory-game/requirements-mcp.txt)
 """
 import contextlib
+import html
 import json
 import logging
 import os
@@ -31,7 +32,7 @@ from mcp.server.streamable_http_manager import StreamableHTTPASGIApp, Streamable
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, Response
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.routing import Route
 
 import mcp_server
@@ -170,8 +171,14 @@ def client_ip(request: Request) -> str:
     return request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "?")
 
 
+def mes_link(url: str) -> str:
+    """mini-mes로 가는 링크. 주소가 없으면(혼자 실행할 때) 빈 문자열이라 보이지 않는다"""
+    url = url.strip()
+    return f'<a href="{html.escape(url)}">공장 관리 시스템(MES) 보기</a>' if url.startswith(("https://", "http://")) else ""
+
+
 def create_app(league: League, public_url: str = "", allowed_hosts: Optional[list] = None,
-               run_clock: bool = True) -> Starlette:
+               run_clock: bool = True, mes_url: str = "") -> Starlette:
     live, limit = Live(league), JoinLimit()
     solo, solo_limit = SoloGames(), JoinLimit(n=30)
     if allowed_hosts:
@@ -185,7 +192,8 @@ def create_app(league: League, public_url: str = "", allowed_hosts: Optional[lis
 
     async def page(request: Request) -> Response:
         name = "live.html" if request.url.path == "/league" else "play.html"
-        return FileResponse(WEB / name, headers={"Cache-Control": "no-cache"})
+        text = (WEB / name).read_text(encoding="utf-8").replace("__MES_LINK__", mes_link(mes_url))
+        return HTMLResponse(text, headers={"Cache-Control": "no-cache"})
 
     async def static(request: Request) -> Response:
         name = request.path_params["name"]
@@ -268,7 +276,7 @@ def main() -> None:
                     state_file=Path(env("STATE_FILE", str(HERE / "logs" / "live" / "state.json"))),
                     log_dir=Path(env("LOG_DIR", str(HERE / "logs" / "live"))), max_players=int(env("MAX_PLAYERS", "50")))
     hosts = [h.strip() for h in env("ALLOWED_HOSTS", "").split(",") if h.strip()]
-    app = create_app(league, env("PUBLIC_URL", ""), hosts)
+    app = create_app(league, env("PUBLIC_URL", ""), hosts, mes_url=env("MES_PUBLIC_URL", ""))
     uvicorn.run(app, host=env("HOST", "127.0.0.1"), port=int(env("PORT", "8090")), log_level="info")
 
 

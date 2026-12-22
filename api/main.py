@@ -1,4 +1,5 @@
 import csv
+import html
 import io
 import json
 import logging
@@ -530,9 +531,17 @@ def natural_language_query_quota():
     return NLQ_QUOTA.status()
 
 
+def game_link(url: str) -> str:
+    """AI 공장장 게임(factory-game/)으로 가는 메뉴 링크. 게임을 배포하지 않은 환경에서는 빈 문자열이라 메뉴에 안 보인다"""
+    url = url.strip()
+    return f'<a href="{html.escape(url)}">AI 공장장 게임</a>' if url.startswith(("https://", "http://")) else ""
+
+
+GAME_LINK = game_link(os.getenv("GAME_PUBLIC_URL", ""))
+
 # 채팅 화면 - /query를 부르는 정적 페이지. 대시보드 링크는 배포 환경마다 달라 GRAFANA_PUBLIC_URL로 받는다
 CHAT_HTML = (Path(__file__).parent / "static" / "chat.html").read_text(encoding="utf-8").replace(
-    "__GRAFANA_URL__", os.getenv("GRAFANA_PUBLIC_URL", "").strip() or "http://localhost:3000")
+    "__GRAFANA_URL__", os.getenv("GRAFANA_PUBLIC_URL", "").strip() or "http://localhost:3000").replace("__GAME_LINK__", GAME_LINK)
 
 
 # 채팅 화면 보조 파일(intro.css·intro.js 인트로 애니메이션)
@@ -552,7 +561,7 @@ def chat_page():
 # 비전검사 화면 - 이미지 업로드(POST /inspections) → 판정 폴링 → 원본 위에 박스 표시, 최근 검사 목록.
 # 제품 종류는 API가 받는 값(INSPECTION_PRODUCT_TYPES)을 그대로 넣는다
 INSPECT_HTML = (Path(__file__).parent / "static" / "inspect.html").read_text(encoding="utf-8").replace(
-    "__GRAFANA_URL__", os.getenv("GRAFANA_PUBLIC_URL", "").strip() or "http://localhost:3000")
+    "__GRAFANA_URL__", os.getenv("GRAFANA_PUBLIC_URL", "").strip() or "http://localhost:3000").replace("__GAME_LINK__", GAME_LINK)
 
 
 @app.get("/inspect", response_class=HTMLResponse, include_in_schema=False)

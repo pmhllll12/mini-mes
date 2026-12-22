@@ -13,7 +13,7 @@ from mcp import ClientSession  # noqa: E402
 from mcp.client.streamable_http import streamable_http_client  # noqa: E402
 
 from live import League  # noqa: E402
-from live_server import JoinLimit, create_app  # noqa: E402
+from live_server import JoinLimit, create_app, mes_link  # noqa: E402
 
 
 @pytest.fixture
@@ -51,8 +51,14 @@ def test_page_join_and_live(server):
     assert [f["name"] for f in live["factories"]] == ["테스트 AI"] and token not in str(live)
 
 
+def test_mes_link_only_with_address():
+    assert mes_link("") == "" and mes_link("javascript:alert(1)") == ""
+    assert 'href="https://mes.example.com/"' in mes_link("https://mes.example.com/")
+
+
 def test_solo_play_over_http(server):
     url, _ = server
+    assert "__MES_LINK__" not in httpx2.get(url + "/").text
     assert "play.js" in httpx2.get(url + "/").text
     assert httpx2.get(url + "/static/vendor/three.module.min.js").status_code == 200
     assert httpx2.get(url + "/static/live.html").status_code == 404

@@ -55,6 +55,10 @@ spec:
               value: {{ .Values.factoryGame.maxPlayers | quote }}
             - name: PUBLIC_URL
               value: {{ .Values.factoryGame.publicUrl | quote }}
+            {{- if .Values.ingress.enabled }}
+            - name: MES_PUBLIC_URL       # 게임 첫 화면의 mini-mes 링크
+              value: "https://{{ .Values.ingress.host }}/"
+            {{- end }}
             # MCP 요청의 Host 헤더 허용 목록 (DNS 리바인딩 방지). 비우면 localhost만 통과
             - name: ALLOWED_HOSTS
               value: {{ .Values.factoryGame.allowedHosts | quote }}
