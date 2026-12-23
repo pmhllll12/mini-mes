@@ -4,11 +4,14 @@ import io
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import text
 
+import main
 import maintenance as maint
 import models
 from database import SessionLocal, engine
+from nlq_providers import NLQResult
 
 EQ = "EQ-TEST-MNT"
 BASE = "/maintenance-recommendations"
@@ -24,6 +27,27 @@ def equipment(cleanup_test_rows):
         with engine.begin() as conn:
             for table in ("maintenance_recommendation", "drift_alarm", "production_log", "equipment"):
                 conn.execute(text(f"DELETE FROM {table} WHERE equipment_id = :e"), {"e": EQ})
+
+
+@pytest.fixture(autouse=True)
+def no_llm(monkeypatch):
+    """개발 PC에 키가 있어도 테스트가 실제 LLM을 부르지 않게 한다"""
+    def unavailable(requested, system_prompt=None):
+        raise HTTPException(status_code=503, detail="LLM 없음")
+    monkeypatch.setattr(main, "get_nlq_provider", unavailable)
+
+
+class FakeProvider:
+    name = "fake"
+
+    def __init__(self, answer="", stop="answer", error=None):
+        self.answer, self.stop, self.error = answer, stop, error
+
+    def run(self, user_text, run_tool, max_rounds):
+        assert max_rounds == 0
+        if self.error:
+            raise self.error
+        return NLQResult(self.name, "fake-1", self.answer, self.stop)
 
 
 @pytest.fixture()
@@ -127,16 +151,16 @@ def test_list_filters_and_csv(client, db):
     common = dict(equipment_id=EQ, window_start=now, window_end=now, alarm_count=5, evidence={}, reason="r")
     db.add_all([
         models.MaintenanceRecommendation(created_at=now - timedelta(days=60), status="rejected", **common),
-        models.MaintenanceRecommendation(created_at=now - timedelta(days=50), status="pending", **common),
+        models.MaintenanceRecommendation(created_at=now - timedelta(days=50), status="approved", **common),
         models.MaintenanceRecommendation(created_at=now - timedelta(days=2), status="done", **common),
     ])
     db.commit()
     url = f"{BASE}?equipment_ids={EQ}&days=30"
-    # 오래된 승인 대기 건은 남고, 끝난 건은 기간으로 걸러진다
-    assert [r["status"] for r in client.get(url).json()] == ["done", "pending"]
+    # 오래됐어도 정비 전인 건은 남고, 끝난 건은 기간으로 걸러진다
+    assert [r["status"] for r in client.get(url).json()] == ["done", "approved"]
     assert [r["status"] for r in client.get(url + "&status=done").json()] == ["done"]
     rows = list(csv.DictReader(io.StringIO(client.get(url + "&format=csv").text)))
-    assert [r["status"] for r in rows] == ["done", "pending"]
+    assert [r["status"] for r in rows] == ["done", "approved"]
 
 
 def test_database_allows_only_one_open_recommendation(db):
@@ -152,3 +176,60 @@ def test_database_allows_only_one_open_recommendation(db):
 
 def test_unknown_recommendation_is_404(client):
     assert client.post(f"{BASE}/999999999/approve").status_code == 404
+
+
+def test_llm_reason_replaces_template(client, db, monkeypatch):
+    prompts = []
+    provider = FakeProvider(f"{EQ} 설비에서 6시간 동안\n경보가 5번 반복됐습니다. 제품 1개당 시간을 봐 주세요.")
+    monkeypatch.setattr(main, "get_nlq_provider", lambda requested, prompt: prompts.append(prompt) or provider)
+    _alarms(db, datetime.now(timezone.utc), FIVE)
+    [rec] = _generate(client)
+    assert rec["reason"] == f"{EQ} 설비에서 6시간 동안 경보가 5번 반복됐습니다. 제품 1개당 시간을 봐 주세요." and rec["reason_source"] == "llm"
+    assert prompts == [maint.REASON_SYSTEM_PROMPT]
+    [stored] = client.get(f"{BASE}?equipment_ids={EQ}").json()
+    assert stored["reason_source"] == "llm"
+
+
+@pytest.mark.parametrize("provider", [
+    FakeProvider("경보가 5번 울렸고 고장 확률은 87%입니다."),  # 근거에 없는 숫자
+    FakeProvider("경보가 5번 울렸고 불량이 11개 늘었습니다."),
+    FakeProvider("경보가 5번", stop="max_tokens"),
+    FakeProvider(""),
+    FakeProvider("가" * 501),
+    FakeProvider(error=TimeoutError()),
+])
+def test_unusable_llm_answer_keeps_template(client, db, monkeypatch, provider):
+    monkeypatch.setattr(main, "get_nlq_provider", lambda requested, prompt: provider)
+    _alarms(db, datetime.now(timezone.utc), FIVE)
+    [rec] = _generate(client)
+    assert rec["reason_source"] == "template" and "설비 점검을 추천합니다" in rec["reason"]
+
+
+def _add_rec(db, hours_ago, status):
+    now = datetime.now(timezone.utc)
+    rec = models.MaintenanceRecommendation(equipment_id=EQ, created_at=now - timedelta(hours=hours_ago), window_start=now,
+                                           window_end=now, alarm_count=5, evidence={}, reason="r", status=status)
+    db.add(rec)
+    db.commit()
+    return rec.recommendation_id
+
+
+def test_pending_expires_after_48_hours_and_can_be_recommended_again(client, db):
+    rid = _add_rec(db, 49, "pending")
+    res = client.post(f"{BASE}/{rid}/approve")
+    assert res.status_code == 409 and "만료" in res.json()["detail"]
+    _alarms(db, datetime.now(timezone.utc), FIVE)
+    assert len(_generate(client)) == 1
+
+
+@pytest.mark.parametrize("hours,status", [(47, "pending"), (49, "approved")])
+def test_recent_or_approved_recommendation_does_not_expire(client, db, hours, status):
+    _add_rec(db, hours, status)
+    assert [r["status"] for r in client.get(f"{BASE}?equipment_ids={EQ}").json()] == [status]
+
+
+def test_maintenance_page(client):
+    res = client.get("/maintenance")
+    assert res.status_code == 200 and "__" not in res.text
+    assert 'href="/maintenance"' in client.get("/chat").text
+    assert 'href="/maintenance"' in client.get("/inspect").text

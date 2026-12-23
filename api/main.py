@@ -29,7 +29,7 @@ import maintenance as maint
 import rag
 from embedders import EmbedderUnavailable, get_embedder, search_models
 from report import REPORT_COLUMNS, build_daily_report, load_daily_reports, save_daily_report, yesterday_kst
-from nlq_providers import ClaudeProvider, GeminiProvider, NLQProviderError, OpenAICompatProvider, user_message
+from nlq_providers import SYSTEM_PROMPT, ClaudeProvider, GeminiProvider, NLQProviderError, OpenAICompatProvider, user_message
 from nlq_quota import DailyQuota
 from nlq_tools import TOOL_NAMES, ToolError, execute_tool
 
@@ -298,14 +298,23 @@ def generate_maintenance_recommendations(
 ):
     """열화 경보가 반복된 설비의 정비 추천을 만들고, 이번에 새로 만든 것만 돌려준다 (없으면 빈 목록).
     진행 중인 추천이 있거나 최근에 추천한 설비는 건너뛰므로 여러 번 불러도 안전하다.
+    이유는 LLM이 쓰고, LLM 설정이 없거나 실패하면 고정 문장을 쓴다. 설비당 하루 1건 이하라 방문자 질문 상한(NLQ_DAILY_LIMIT)에는 넣지 않는다.
     """
-    return maint.generate_recommendations(db, _resolve_equipment_ids(db, equipment_ids))
+    recs = maint.generate_recommendations(db, _resolve_equipment_ids(db, equipment_ids))
+    if recs:
+        try:
+            provider = get_nlq_provider(None, maint.REASON_SYSTEM_PROMPT)
+        except HTTPException as e:
+            log.info("정비 추천 이유는 고정 문장 사용: %s", e.detail)
+        else:
+            maint.write_llm_reasons(db, recs, provider)
+    return recs
 
 
 @app.get("/maintenance-recommendations", response_model=List[schemas.MaintenanceRecommendationOut])
 def get_maintenance_recommendations(
     equipment_ids: Optional[List[str]] = Query(None, description="비워두면 등록된 모든 설비를 대상으로 함"),
-    status: Optional[str] = Query(None, pattern="^(pending|approved|rejected|done)$"),
+    status: Optional[str] = Query(None, pattern="^(pending|approved|rejected|done|expired)$"),
     days: int = Query(30, ge=1, le=366),
     limit: int = Query(100, ge=1, le=500, description="json만 적용 (csv는 기간 전체)"),
     format: str = Query("json", pattern="^(json|csv)$", description="csv면 바로 내려받기"),
@@ -538,7 +547,7 @@ NLQ_TIMEOUT_SEC = float(os.getenv("NLQ_TIMEOUT_SEC", "60"))
 NLQ_QUOTA = DailyQuota(int(os.getenv("NLQ_DAILY_LIMIT", "0") or 0))
 
 
-def get_nlq_provider(requested: Optional[str]):
+def get_nlq_provider(requested: Optional[str], system_prompt: str = SYSTEM_PROMPT):
     """요청의 provider > 환경변수 NLQ_PROVIDER > 설정된 제공자(claude, gemini, openai_compat 순).
     설정이 없으면 503 - 자연어 질의만 비활성이고 다른 API는 영향 없음.
     openai_compat(로컬 Ollama 등)은 키 대신 OPENAI_COMPAT_BASE_URL·OPENAI_COMPAT_MODEL로 설정 (키는 선택)."""
@@ -558,11 +567,14 @@ def get_nlq_provider(requested: Optional[str]):
     if not configured[name]:
         raise HTTPException(status_code=503, detail=f"자연어 질의 비활성: {name} 설정이 없습니다")
     if name == "claude":
-        return ClaudeProvider(configured[name], os.getenv("CLAUDE_MODEL") or "claude-opus-5", NLQ_TIMEOUT_SEC)
+        return ClaudeProvider(configured[name], os.getenv("CLAUDE_MODEL") or "claude-opus-5", NLQ_TIMEOUT_SEC,
+                              system_prompt=system_prompt)
     if name == "openai_compat":
         return OpenAICompatProvider(os.getenv("OPENAI_COMPAT_BASE_URL").strip(), os.getenv("OPENAI_COMPAT_MODEL").strip(),
-                                    NLQ_TIMEOUT_SEC, api_key=os.getenv("OPENAI_COMPAT_API_KEY", "").strip())
-    return GeminiProvider(configured[name], os.getenv("GEMINI_MODEL") or "gemini-flash-latest", NLQ_TIMEOUT_SEC)
+                                    NLQ_TIMEOUT_SEC, api_key=os.getenv("OPENAI_COMPAT_API_KEY", "").strip(),
+                                    system_prompt=system_prompt)
+    return GeminiProvider(configured[name], os.getenv("GEMINI_MODEL") or "gemini-flash-latest", NLQ_TIMEOUT_SEC,
+                          system_prompt=system_prompt)
 
 
 @app.post("/query", response_model=schemas.QueryOut)
@@ -643,6 +655,18 @@ INSPECT_HTML = (Path(__file__).parent / "static" / "inspect.html").read_text(enc
 @app.get("/inspect", response_class=HTMLResponse, include_in_schema=False)
 def inspect_page():
     return INSPECT_HTML.replace("__PRODUCT_TYPES__", json.dumps(insp.product_types()))
+
+
+# 정비 추천 화면 - 추천 카드(근거·승인·거절·완료)와 지난 이력. 규칙 값은 서버 설정을 그대로 보여 준다
+MAINTENANCE_HTML = (Path(__file__).parent / "static" / "maintenance.html").read_text(encoding="utf-8").replace(
+    "__GRAFANA_URL__", os.getenv("GRAFANA_PUBLIC_URL", "").strip() or "http://localhost:3000").replace(
+    "__GAME_LINK__", GAME_LINK).replace("__RULE__", json.dumps({
+        "window_hours": maint.WINDOW_HOURS, "min_alarms": maint.MIN_ALARMS, "expire_hours": maint.EXPIRE_HOURS}))
+
+
+@app.get("/maintenance", response_class=HTMLResponse, include_in_schema=False)
+def maintenance_page():
+    return MAINTENANCE_HTML
 
 
 # ---------- 일일 리포트 (예약 리포트) ----------

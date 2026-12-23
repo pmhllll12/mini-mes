@@ -3,11 +3,14 @@
 
 - 추천 여부는 규칙으로만 정한다 (같은 데이터면 같은 결과). 경보 1건마다 추천하면 승인할 사람이 다 볼 수 없어 반복을 기준으로 한다.
   기본값(6시간에 5건, 설비당 24시간에 1번)은 서버 30일 경보 703건을 재생해 하루 평균 약 1건이 되도록 정했다 (2026-12-23)
-- 상태: pending(승인 대기) -> approved(승인) -> done(정비 완료) / pending -> rejected(거절).
+- 이유 문장은 LLM이 쓰되(write_llm_reasons), 실패하거나 근거에 없는 숫자를 쓰면 고정 문장(template_reason)을 그대로 둔다
+- 상태: pending(승인 대기) -> approved(승인) -> done(정비 완료) / pending -> rejected(거절) / pending -> expired(48시간 미처리).
   설비당 진행 중(pending, approved) 추천은 1건뿐이다 (DB 부분 유일 인덱스)
 - 시뮬레이터 설비는 정비에 반응하지 않는다. 정비 효과가 아니라 추천 -> 승인 -> 기록 흐름을 다룬다
 """
+import logging
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
@@ -20,7 +23,10 @@ from models import DriftAlarm, MaintenanceRecommendation as Rec
 WINDOW_HOURS = float(os.getenv("MAINT_WINDOW_HOURS", "6"))
 MIN_ALARMS = int(os.getenv("MAINT_MIN_ALARMS", "5"))
 COOLDOWN_HOURS = float(os.getenv("MAINT_COOLDOWN_HOURS", "24"))
+EXPIRE_HOURS = float(os.getenv("MAINT_EXPIRE_HOURS", "48"))
 BASELINE_DAYS = 7
+
+log = logging.getLogger("uvicorn.error")
 
 OPEN_STATUSES = ("pending", "approved")
 
@@ -90,9 +96,68 @@ def template_reason(evidence: dict) -> str:
     return " ".join(parts)
 
 
+REASON_SYSTEM_PROMPT = """너는 제조 현장의 정비 담당자에게 정비 추천 이유를 설명한다. 추천할지는 이미 규칙이 정했고, 너는 이유만 쓴다.
+
+- 한국어 존댓말 2~3문장. 제목, 목록, 마크다운 없이 문장만 쓴다.
+- 주어진 근거에 있는 숫자만 그대로 쓴다. 새로 계산하거나 반올림한 숫자를 쓰지 않는다.
+- 고장 원인이나 교체할 부품을 추측하지 않는다. 정비하면 좋아진다고 단정하지 않는다.
+- 평소와 비교해 무엇이 달라졌는지를 쉬운 말로 먼저 말한다. 차이가 작으면 작다고 쓴다."""
+
+MAX_REASON_CHARS = 500
+_NUMBER = re.compile(r"\d+(?:\.\d+)?")
+_UNIT_PHRASE = re.compile(r"(?<![\d.])1(?=개|대)")  # "제품 1개를 만드는 시간" 같은 표현은 근거 수치가 아니다
+
+
+def _numbers(value: str) -> set:
+    return {float(n) for n in _NUMBER.findall(value)}
+
+
+def llm_reason(provider, rec: Rec) -> Optional[str]:
+    """LLM이 쓴 이유. 쓸 수 없는 답이면 None (끊긴 답, 너무 긴 답, 근거에 없는 숫자)"""
+    facts = template_reason(rec.evidence)
+    prompt = f"설비: {rec.equipment_id}\n근거: {facts}\n\n이 설비의 정비를 추천하는 이유를 써라."
+    # max_rounds=0이면 도구 호출 없이 답변만 받는다
+    result = provider.run(prompt, lambda name, args: (False, "도구를 쓸 수 없습니다"), 0)
+    answer = " ".join(result.answer.split())
+    if result.stop != "answer" or not answer or len(answer) > MAX_REASON_CHARS:
+        log.warning("정비 추천 이유: 쓸 수 없는 답 (stop=%s, %d자)", result.stop, len(answer))
+        return None
+    unknown = _numbers(_UNIT_PHRASE.sub("", answer.replace(rec.equipment_id, ""))) - _numbers(facts)
+    if unknown:
+        log.warning("정비 추천 이유: 근거에 없는 숫자 %s", sorted(unknown))
+        return None
+    return answer
+
+
+def write_llm_reasons(db: Session, recs: List[Rec], provider) -> None:
+    """이미 저장된 추천의 고정 문장을 LLM 문장으로 바꾼다. LLM이 어떤 이유로 실패해도 추천은 그대로 남는다"""
+    for rec in recs:
+        try:
+            answer = llm_reason(provider, rec)
+        except Exception as e:  # 제공자 SDK마다 시간 초과 등의 예외 종류가 달라 모두 받는다
+            log.warning("정비 추천 이유 작성 실패 (%s): %s", provider.name, type(e).__name__)
+            continue
+        if answer:
+            rec.reason, rec.reason_source = answer, "llm"
+            db.commit()
+
+
+def expire_pending(db: Session, now: Optional[datetime] = None) -> int:
+    """승인 대기로 EXPIRE_HOURS가 지난 추천을 만료 처리. 승인된 추천은 만료하지 않는다.
+    예약 실행이 늦거나 멈춰도 지난 추천을 승인할 수 없도록 조회·처리 직전에도 부른다"""
+    now = now or datetime.now(timezone.utc)
+    count = db.execute(
+        update(Rec).where(Rec.status == "pending", Rec.created_at <= now - timedelta(hours=EXPIRE_HOURS))
+        .values(status="expired").execution_options(synchronize_session=False)
+    ).rowcount
+    db.commit()
+    return count
+
+
 def generate_recommendations(db: Session, equipment_ids: List[str], now: Optional[datetime] = None) -> List[Rec]:
     """규칙에 맞는 설비마다 추천 1건을 만든다. 여러 번 불러도 같은 설비에 겹쳐 만들지 않는다"""
     now = now or datetime.now(timezone.utc)
+    expire_pending(db, now)
     created = []
     for eq_id in equipment_ids:
         mine = db.query(Rec).filter(Rec.equipment_id == eq_id)
@@ -133,6 +198,7 @@ def generate_recommendations(db: Session, equipment_ids: List[str], now: Optiona
 def list_recommendations(db: Session, equipment_ids: List[str], start: datetime, status: Optional[str] = None,
                          limit: Optional[int] = None) -> List[Rec]:
     """최신순. 진행 중(승인 대기·정비 전) 추천은 기간보다 오래됐어도 포함한다"""
+    expire_pending(db)
     q = db.query(Rec).filter(
         Rec.equipment_id.in_(equipment_ids),
         (Rec.created_at >= start) | Rec.status.in_(OPEN_STATUSES),
@@ -143,11 +209,13 @@ def list_recommendations(db: Session, equipment_ids: List[str], start: datetime,
     return (q.limit(limit) if limit else q).all()
 
 
-STATUS_LABEL = {"pending": "승인 대기", "approved": "승인됨", "rejected": "거절됨", "done": "정비 완료"}
+STATUS_LABEL = {"pending": "승인 대기", "approved": "승인됨", "rejected": "거절됨", "done": "정비 완료",
+                "expired": "만료됨"}
 
 
 def _transition(db: Session, recommendation_id: int, expected: str, **values) -> Optional[Rec]:
     """expected 상태일 때만 바꾼다. 두 사람이 동시에 눌러도 한 명만 성공한다. 없는 번호면 None"""
+    expire_pending(db)
     changed = db.execute(
         update(Rec).where(Rec.recommendation_id == recommendation_id, Rec.status == expected).values(**values)
         .execution_options(synchronize_session=False)
