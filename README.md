@@ -661,7 +661,7 @@ kubectl scale deploy/mini-mes-simulator --replicas=1
 | 7주 | Terraform(Oracle Cloud: VCN·보안 목록·A1 VM + cloud-init K3s), CI에서 amd64/arm64 이미지를 GHCR에 푸시·Terraform 검사, 문서화·데모 영상 — 10-02 VM 생성·서버 배포(Cloudflare Tunnel 공개), [시연 영상](https://youtu.be/lURO3deVYwU) | ✅ |
 | 8~10주 | 비전검사: MVTec AD PatchCore 이상탐지(metal_nut·screw), NEU-DET YOLO11n 불량 유형 탐지, ONNX CPU 워커, `/inspections` API·`/inspect` 화면, 불량 시 품질 이벤트 자동 생성, 시뮬레이터 가상 연결, Grafana 패널, Helm·CI 연결 | 진행 중 (12-08 서버 배포) |
 | 11~13주 | RAG(pgvector, 가상 작업표준서) + 원인분석 에이전트 + MLOps — 계획: [docs/vision-rca-plan.md](docs/vision-rca-plan.md) | 진행 중 (12-04 pgvector·가상 문서 28개·검색 API·검색 평가, 12-08 서버 배포) |
-| 추가 (12-23) | 정비 추천: 열화 경보 반복 설비를 규칙으로 추천, LLM이 이유 작성, 사람이 승인·거절·완료(`/maintenance`), 매시간 자동 실행 CronJob | ✅ (서버 배포 전) |
+| 추가 (12-23) | 정비 추천: 열화 경보 반복 설비를 규칙으로 추천, LLM이 이유 작성, 사람이 승인·거절·완료(`/maintenance`), 매시간 자동 실행 CronJob | ✅ (12-23 서버 배포) |
 
 ## 알려진 한계
 

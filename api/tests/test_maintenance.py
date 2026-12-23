@@ -180,20 +180,19 @@ def test_unknown_recommendation_is_404(client):
 
 def test_llm_reason_replaces_template(client, db, monkeypatch):
     prompts = []
-    provider = FakeProvider(f"{EQ} 설비에서 6시간 동안\n경보가 5번 반복됐습니다. 제품 1개당 시간을 봐 주세요.")
+    provider = FakeProvider(f"{EQ} 설비에서 경보가\n짧은 시간에 반복됐습니다.")
     monkeypatch.setattr(main, "get_nlq_provider", lambda requested, prompt: prompts.append(prompt) or provider)
     _alarms(db, datetime.now(timezone.utc), FIVE)
     [rec] = _generate(client)
-    assert rec["reason"] == f"{EQ} 설비에서 6시간 동안 경보가 5번 반복됐습니다. 제품 1개당 시간을 봐 주세요." and rec["reason_source"] == "llm"
+    assert rec["reason"] == f"{EQ} 설비에서 경보가 짧은 시간에 반복됐습니다." and rec["reason_source"] == "llm"
     assert prompts == [maint.REASON_SYSTEM_PROMPT]
     [stored] = client.get(f"{BASE}?equipment_ids={EQ}").json()
     assert stored["reason_source"] == "llm"
 
 
 @pytest.mark.parametrize("provider", [
-    FakeProvider("경보가 5번 울렸고 고장 확률은 87%입니다."),  # 근거에 없는 숫자
-    FakeProvider("경보가 5번 울렸고 불량이 11개 늘었습니다."),
-    FakeProvider("경보가 5번", stop="max_tokens"),
+    FakeProvider("경보가 5번 울렸습니다."),  # 근거에 있는 숫자라도 뜻을 틀리게 쓸 수 있어 받지 않는다
+    FakeProvider("경보가 반복", stop="max_tokens"),
     FakeProvider(""),
     FakeProvider("가" * 501),
     FakeProvider(error=TimeoutError()),
