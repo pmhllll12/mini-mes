@@ -25,6 +25,7 @@ TRACKED_MODELS = {
     models.QualityEvent: "event_ids",
     models.AnomalyResult: "anomaly_result_ids",
     models.DriftAlarm: "drift_alarm_ids",
+    models.MaintenanceRecommendation: "maintenance_ids",
     models.MachiningQualityRecord: "machining_record_ids",
     models.Inspection: "inspection_ids",
 }
@@ -68,6 +69,7 @@ def _delete_created(created: dict, statuses: dict) -> None:
             created,
         )
         conn.execute(text("DELETE FROM anomaly_result WHERE result_id = ANY(:anomaly_result_ids)"), created)
+        conn.execute(text("DELETE FROM maintenance_recommendation WHERE recommendation_id = ANY(:maintenance_ids)"), created)
         conn.execute(text("DELETE FROM drift_alarm WHERE alarm_id = ANY(:drift_alarm_ids)"), created)
         conn.execute(
             text(

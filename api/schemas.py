@@ -261,3 +261,32 @@ class RagSearchOut(BaseModel):
     query: str
     indexed_chunks: int = Field(description="이 모델로 임베딩된 조각 수 (0이면 적재 안 됨)")
     results: List[RagSearchHit]
+
+
+class MaintenanceRecommendationOut(BaseModel):
+    """정비 추천 1건. evidence는 추천 당시 근거 수치와 규칙 값"""
+    model_config = ConfigDict(from_attributes=True)
+
+    recommendation_id: int
+    equipment_id: str
+    created_at: datetime
+    window_start: datetime
+    window_end: datetime
+    alarm_count: int
+    evidence: Dict[str, Any]
+    reason: str
+    reason_source: Literal["template", "llm"]
+    status: Literal["pending", "approved", "rejected", "done"]
+    decided_at: Optional[datetime]
+    decision_note: Optional[str]
+    completed_at: Optional[datetime]
+
+
+class MaintenanceApproveIn(BaseModel):
+    note: Optional[str] = Field(None, max_length=500)
+
+
+class MaintenanceRejectIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    note: str = Field(min_length=1, max_length=500, description="거절 사유 (필수)")

@@ -125,7 +125,7 @@ def test_cleanup_removes_worker_quality_event(client):
     finally:
         db.close()
     from tests.conftest import _delete_created
-    _delete_created({"log_ids": [], "event_ids": [], "anomaly_result_ids": [], "drift_alarm_ids": [],
+    _delete_created({"log_ids": [], "event_ids": [], "anomaly_result_ids": [], "drift_alarm_ids": [], "maintenance_ids": [],
                      "machining_record_ids": [], "inspection_ids": [r["inspection_id"]]}, {})
     db = SessionLocal()
     try:

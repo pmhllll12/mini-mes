@@ -51,6 +51,9 @@ Docker Compose → K3s/Helm → Terraform → CI/CD 순으로 인프라를 단�
 | POST | `/reports/daily?date=` | 일일 리포트 생성·저장 (KST 하루, 생략 시 어제, 끝난 날짜만, 같은 날짜는 덮어씀). Helm CronJob이 매일 00:10 KST 호출 |
 | GET | `/reports/daily?equipment_ids=&start_date=&end_date=&format=json\|csv` | 저장된 일일 리포트 조회 (기본 최근 7일): 설비별 가동률·양품률·OEE, 생산·불량 수량, 최다 불량 유형(건수·수량), 급변 이상 건수, 열화 경보 횟수·시간 |
 | GET | `/drift-alarms?equipment_ids=&hours=&format=json\|csv` | 기간과 겹치는 열화 경보 이력 (시작·해제 시각, 진행 중 여부, 지속 시간, 시작 점수), `format=csv`면 바로 내려받기 |
+| POST | `/maintenance-recommendations/generate` | 열화 경보가 반복된 설비(기본 6시간에 5건 이상, 설비당 24시간에 1번)의 정비 추천 생성. 판단은 규칙만 사용 |
+| GET | `/maintenance-recommendations?equipment_ids=&status=&days=&format=json\|csv` | 정비 추천과 근거 수치·처리 이력 |
+| POST | `/maintenance-recommendations/{id}/approve`, `/reject`, `/complete` | 사람이 승인·거절(사유 필수)·정비 완료 처리. 이미 처리된 추천이면 409 |
 | GET | `/export/production-logs?equipment_ids=&start=&end=` | 생산실적 CSV 다운로드 |
 | GET | `/machining-quality?start=&end=&pass_or_fail=&include_serial_conflict=&include_constant=&limit=&format=json\|csv` | 정밀가공 품질(KAMP) 가공 건 목록, `format=csv`면 바로 내려받기. 상수 열 13개는 기본 제외. 공개 서버에서는 basic-auth (원본 재배포 방지) |
 | GET | `/machining-quality/summary?start=&end=&bucket=hour\|day&include_serial_conflict=` | 정밀가공 불합격률(전체·KST 시/일별), 합격·불합격 그룹 간 차이가 큰 센서(효과크기 순), 배치 예측이 있으면 `prediction`(예측 vs 실제 판정, 학습 기간 이후·도착한 행만) |
