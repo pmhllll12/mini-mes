@@ -87,7 +87,7 @@ class MaintenanceRecommendation(Base):
     __tablename__ = "maintenance_recommendation"
     __table_args__ = (
         CheckConstraint("reason_source IN ('template', 'llm')"),
-        CheckConstraint("status IN ('pending', 'approved', 'rejected', 'done')"),
+        CheckConstraint("status IN ('pending', 'approved', 'rejected', 'done', 'expired')"),
         Index("idx_maintenance_recommendation_equipment_created", "equipment_id", text("created_at DESC")),
         Index("uq_maintenance_recommendation_open", "equipment_id", unique=True,
               postgresql_where=text("status IN ('pending', 'approved')")),

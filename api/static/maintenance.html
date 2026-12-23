@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mini-mes 정비 추천</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #667085; --line: #e3e6eb;
+    --accent: #2f6fde; --accent-text: #ffffff; --err: #b42318; --err-bg: #fdecea;
+    --ok: #067647; --ok-bg: #e7f6ee; --warn: #93500a; --warn-bg: #fdf1dc; --code: #f1f3f6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12151b; --panel: #1b1f27; --text: #e6e9ef; --muted: #98a2b3; --line: #2c323d;
+      --accent: #5b8ff0; --accent-text: #0b0e13; --err: #f97066; --err-bg: #3a1d1b;
+      --ok: #47cd89; --ok-bg: #163325; --warn: #f5b955; --warn-bg: #38290f; --code: #232833;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.6 system-ui, -apple-system, "Segoe UI", "Noto Sans KR", sans-serif; word-break: keep-all; overflow-wrap: anywhere; }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 0 16px 40px; }
+  header { padding: 20px 0 12px; border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 20px; }
+  header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+  nav { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; font-size: 14px; }
+  nav a { padding: 6px 14px; border: 1px solid var(--accent); border-radius: 999px; background: var(--panel);
+          font-weight: 600; line-height: 1.4; }
+  nav a:hover, nav a:focus-visible { background: var(--accent); color: var(--accent-text); }
+  a { color: var(--accent); text-decoration: none; }
+  h2 { font-size: 16px; margin: 0; }
+  .head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin: 24px 0 10px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 12px; }
+  .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .top strong { font-size: 17px; }
+  .badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 13px; font-weight: 700; white-space: nowrap;
+           background: var(--code); color: var(--muted); }
+  .badge.pending { background: var(--warn-bg); color: var(--warn); }
+  .badge.approved, .badge.done { background: var(--ok-bg); color: var(--ok); }
+  .badge.rejected { background: var(--err-bg); color: var(--err); }
+  .reason { margin: 10px 0 2px; }
+  .hint { font-size: 12px; color: var(--muted); }
+  .facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 14px 0; padding: 12px 0;
+           border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .facts dt { font-size: 12px; color: var(--muted); } .facts dd { margin: 0; font-size: 18px; font-weight: 700; }
+  .facts small { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
+  @media (max-width: 520px) { .facts { grid-template-columns: 1fr; gap: 8px; } }
+  .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  button { padding: 8px 18px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text);
+           font: inherit; font-weight: 600; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  button:disabled { opacity: .5; cursor: default; }
+  form { margin-top: 12px; } form[hidden] { display: none; }
+  form label { display: block; font-size: 13px; margin-bottom: 4px; }
+  textarea { width: 100%; min-height: 64px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
+             background: var(--panel); color: var(--text); font: inherit; margin-bottom: 8px; }
+  .empty { color: var(--muted); padding: 24px 8px; text-align: center; }
+  .msg { border-radius: 8px; padding: 8px 12px; font-size: 14px; margin-bottom: 10px; background: var(--code); }
+  .msg.err { background: var(--err-bg); color: var(--err); }
+  .hist { padding: 12px 0; border-top: 1px solid var(--line); }
+  .hist:first-child { border-top: 0; padding-top: 0; } .hist:last-child { padding-bottom: 0; }
+  .hist p { margin: 4px 0 0; font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>정비 추천</h1>
+    <p id="intro"></p>
+    <nav>
+      <a href="/chat">자연어 질의 채팅</a>
+      <a href="/inspect">비전검사</a>
+      <a href="__GRAFANA_URL__">Grafana 대시보드</a>
+      __GAME_LINK__
+    </nav>
+  </header>
+
+  <div class="head"><h2>처리할 추천</h2><button type="button" id="check">지금 확인</button></div>
+  <div id="msg" role="status"></div>
+  <div id="open"><div class="empty">불러오는 중…</div></div>
+
+  <div class="head"><h2>지난 추천 (30일)</h2><a href="/maintenance-recommendations?format=csv">CSV 내려받기</a></div>
+  <div class="card" id="history"><div class="empty">불러오는 중…</div></div>
+  <p class="hint">설비는 시뮬레이터가 만든 가상 설비라 정비를 완료해도 설비 상태가 실제로 바뀌지는 않습니다.</p>
+</div>
+
+<script>
+const RULE = __RULE__;
+const API = "/maintenance-recommendations";
+const LABEL = { pending: "승인 대기", approved: "승인됨 · 정비 전", rejected: "거절", done: "정비 완료", expired: "만료" };
+const DONE_MSG = { approve: "승인했습니다.", reject: "거절했습니다.", complete: "정비 완료로 기록했습니다." };
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const time = (s) => new Date(s).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+let names = {}, busy = false;
+
+$("intro").textContent = `열화 경보가 ${RULE.window_hours}시간에 ${RULE.min_alarms}번 이상 울린 설비를 규칙으로 골라 정비를 추천합니다. ` +
+  `승인할지는 사람이 정하고, ${RULE.expire_hours}시간 동안 처리하지 않으면 만료됩니다.`;
+
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  if (!res.ok) {
+    if (res.status === 401) throw new Error("관리자 로그인이 필요합니다.");
+    let detail = `요청이 실패했습니다 (${res.status}).`;
+    try { const j = await res.json(); if (typeof j.detail === "string") detail = j.detail; } catch {}
+    throw new Error(detail);
+  }
+  return res.json();
+}
+
+function show(text, isError) {
+  $("msg").innerHTML = text ? `<div class="msg${isError ? " err" : ""}">${esc(text)}</div>` : "";
+}
+
+function title(r) { return `${esc(r.equipment_id)} ${esc(names[r.equipment_id] || "")}`; }
+
+function facts(e) {
+  const pct = (v) => `${(v * 100).toFixed(1)}%`;
+  const cell = (name, now, base, fmt) => (now === null || now === undefined) ? "" :
+    `<div><dt>${name}</dt><dd>${fmt(now)}<small>${base === null || base === undefined ? "평소 값 없음" : `평소 ${fmt(base)}`}</small></dd></div>`;
+  return `<dl class="facts"><div><dt>열화 경보</dt><dd>${e.alarm_count}번<small>합계 ${e.alarm_minutes}분</small></dd></div>
+    ${cell("경보 중 사이클타임", e.cycle_time_sec_alarm, e.cycle_time_sec_baseline, (v) => `${v}초`)}
+    ${cell("경보 중 불량률", e.defect_rate_alarm, e.defect_rate_baseline, pct)}</dl>`;
+}
+
+function left(r) {
+  const hours = (new Date(r.created_at).getTime() + RULE.expire_hours * 3600e3 - Date.now()) / 3600e3;
+  return hours >= 1 ? `${Math.floor(hours)}시간 뒤 만료` : "1시간 안에 만료";
+}
+
+function card(r) {
+  const actions = r.status === "pending"
+    ? `<div class="actions"><button type="button" class="primary" data-act="approve">승인</button>
+         <button type="button" data-act="open-reject">거절</button></div>
+       <form hidden><label for="note-${r.recommendation_id}">거절 사유 (이 화면에 공개됩니다)</label>
+         <textarea id="note-${r.recommendation_id}" maxlength="500" required></textarea>
+         <div class="actions"><button type="submit" class="primary">거절하기</button>
+         <button type="button" data-act="close-reject">취소</button></div></form>`
+    : `<div class="actions"><button type="button" class="primary" data-act="complete">정비 완료</button></div>`;
+  return `<div class="card" data-id="${r.recommendation_id}">
+    <div class="top"><strong>${title(r)}</strong><span class="badge ${r.status}">${LABEL[r.status]}</span></div>
+    <p class="reason">${esc(r.reason)}</p>
+    <div class="hint">${r.reason_source === "llm" ? "이유는 AI가 작성" : "이유는 자동 문장"} · ${time(r.created_at)} 추천${r.status === "pending" ? ` · ${left(r)}` : ` · ${time(r.decided_at)} 승인`}</div>
+    ${facts(r.evidence)}${actions}</div>`;
+}
+
+function history(r) {
+  const when = r.completed_at || r.decided_at;
+  return `<div class="hist"><div class="top"><span><b>${title(r)}</b> <span class="hint">${time(r.created_at)} 추천${when ? ` · ${time(when)} 처리` : ""}</span></span>
+    <span class="badge ${r.status}">${LABEL[r.status]}</span></div>
+    <p>${esc(r.reason)}</p>${r.decision_note ? `<p><b>${r.status === "rejected" ? "거절 사유" : "메모"}:</b> ${esc(r.decision_note)}</p>` : ""}</div>`;
+}
+
+async function load() {
+  try {
+    const rows = await api(`${API}?limit=200`);
+    const open = rows.filter((r) => r.status === "pending" || r.status === "approved");
+    const past = rows.filter((r) => !open.includes(r));
+    $("open").innerHTML = open.map(card).join("") || `<div class="card empty">지금은 처리할 추천이 없습니다.</div>`;
+    $("history").innerHTML = past.map(history).join("") || `<div class="empty">지난 추천이 없습니다.</div>`;
+  } catch (e) { show(`추천을 불러오지 못했습니다. ${e.message}`, true); }
+}
+
+async function send(path, body, okText) {
+  if (busy) return;
+  busy = true;
+  for (const b of document.querySelectorAll("button")) b.disabled = true;
+  try {
+    const opts = { method: "POST" };
+    if (body) { opts.headers = { "Content-Type": "application/json" }; opts.body = JSON.stringify(body); }
+    const result = await api(path, opts);
+    show(typeof okText === "function" ? okText(result) : okText);
+  } catch (e) { show(e.message, true); }
+  await load();
+  for (const b of document.querySelectorAll("button")) b.disabled = false;
+  busy = false;
+}
+
+$("check").addEventListener("click", () => {
+  show("경보를 확인하고 있습니다…");
+  send(`${API}/generate`, null, (r) => r.length ? `새 추천 ${r.length}건을 만들었습니다.` : "새로 추천할 설비가 없습니다.");
+});
+$("open").addEventListener("click", (e) => {
+  const act = e.target.dataset.act, box = e.target.closest("[data-id]");
+  if (!act || !box) return;
+  const form = box.querySelector("form");
+  if (act === "open-reject") { form.hidden = false; form.querySelector("textarea").focus(); }
+  else if (act === "close-reject") form.hidden = true;
+  else send(`${API}/${box.dataset.id}/${act}`, null, DONE_MSG[act]);
+});
+$("open").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const note = e.target.querySelector("textarea").value.trim();
+  if (!note) { show("거절 사유를 적어 주세요.", true); return; }
+  send(`${API}/${e.target.closest("[data-id]").dataset.id}/reject`, { note }, DONE_MSG.reject);
+});
+
+(async () => {
+  try { for (const e of await api("/equipment")) names[e.equipment_id] = e.name; } catch {}
+  await load();
+  // 거절 사유를 쓰는 중이면 새로 그리지 않는다
+  setInterval(() => { if (!busy && !document.querySelector("#open form:not([hidden])")) load(); }, 30000);
+})();
+</script>
+</body>
+</html>

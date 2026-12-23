@@ -92,12 +92,14 @@ class ClaudeProvider:
     # Opus 5의 안전 분류기가 거절하면 서버가 추천 모델로 같은 요청을 다시 실행 (기본 활성화)
     FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
-    def __init__(self, api_key: str, model: str, timeout: float, client: Any = None):
+    def __init__(self, api_key: str, model: str, timeout: float, client: Any = None,
+                 system_prompt: str = SYSTEM_PROMPT):
         if client is None:
             import anthropic
             client = anthropic.Anthropic(api_key=api_key, timeout=timeout, max_retries=2)
         self.client = client
         self.model = model
+        self.system_prompt = system_prompt
         self.tools = [
             {"name": s["name"], "description": s["description"], "input_schema": s["parameters"], "strict": True}
             for s in TOOL_SPECS
@@ -108,7 +110,7 @@ class ClaudeProvider:
         kwargs = dict(
             model=self.model,
             max_tokens=16000,
-            system=SYSTEM_PROMPT,
+            system=self.system_prompt,
             tools=self.tools,
             messages=messages,
             betas=[self.FALLBACK_BETA],
@@ -163,7 +165,8 @@ class GeminiProvider:
 
     name = "gemini"
 
-    def __init__(self, api_key: str, model: str, timeout: float, client: Any = None):
+    def __init__(self, api_key: str, model: str, timeout: float, client: Any = None,
+                 system_prompt: str = SYSTEM_PROMPT):
         from google.genai import types
         if client is None:
             from google import genai
@@ -173,13 +176,14 @@ class GeminiProvider:
             ))
         self.client = client
         self.model = model
+        self.system_prompt = system_prompt
         self.types = types
         declarations = [
             types.FunctionDeclaration(name=s["name"], description=s["description"], parameters_json_schema=s["parameters"])
             for s in TOOL_SPECS
         ]
         self.config = types.GenerateContentConfig(
-            system_instruction=SYSTEM_PROMPT,
+            system_instruction=system_prompt,
             tools=[types.Tool(function_declarations=declarations)],
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         )
@@ -249,10 +253,12 @@ class OpenAICompatProvider:
     # 추론 모델(Qwen3 등)이 답변 앞에 붙이는 생각 과정은 답변에서 뺀다
     _THINK = re.compile(r"<think>.*?</think>", re.DOTALL)
 
-    def __init__(self, base_url: str, model: str, timeout: float, api_key: str = "", session: Any = None):
+    def __init__(self, base_url: str, model: str, timeout: float, api_key: str = "", session: Any = None,
+                 system_prompt: str = SYSTEM_PROMPT):
         import requests
         self.url = base_url.rstrip("/") + "/chat/completions"
         self.model = model
+        self.system_prompt = system_prompt
         self.timeout = timeout
         self.headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self.session = session or requests.Session()
@@ -274,7 +280,7 @@ class OpenAICompatProvider:
         return resp.json()
 
     def run(self, user_text: str, run_tool: RunTool, max_rounds: int) -> NLQResult:
-        messages: list = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user_text}]
+        messages: list = [{"role": "system", "content": self.system_prompt}, {"role": "user", "content": user_text}]
         calls: List[dict] = []
         for round_no in range(max_rounds + 1):
             final_round = round_no == max_rounds

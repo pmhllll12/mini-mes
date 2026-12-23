@@ -65,7 +65,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_drift_alarm_open
     ON drift_alarm (equipment_id) WHERE cleared_ts IS NULL;
 
 -- 정비 추천 (api/maintenance.py). 열화 경보가 짧은 시간에 반복된 설비를 규칙으로 골라 추천하고, 사람이 승인/거절한다
--- pending(승인 대기) -> approved(승인) -> done(정비 완료) / pending -> rejected(거절)
+-- pending(승인 대기) -> approved(승인) -> done(정비 완료) / pending -> rejected(거절) / pending -> expired(48시간 동안 처리 안 함)
 CREATE TABLE IF NOT EXISTS maintenance_recommendation (
     recommendation_id BIGSERIAL PRIMARY KEY,
     equipment_id      VARCHAR(20) NOT NULL REFERENCES equipment(equipment_id),
@@ -76,7 +76,7 @@ CREATE TABLE IF NOT EXISTS maintenance_recommendation (
     evidence          JSONB NOT NULL,                   -- 추천 당시 근거 수치와 규칙 값
     reason            TEXT NOT NULL,
     reason_source     VARCHAR(10) NOT NULL DEFAULT 'template' CHECK (reason_source IN ('template', 'llm')),
-    status            VARCHAR(10) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'done')),
+    status            VARCHAR(10) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'done', 'expired')),
     decided_at        TIMESTAMPTZ,
     decision_note     TEXT,                             -- 거절이면 사유 (필수), 승인이면 메모 (선택)
     completed_at      TIMESTAMPTZ

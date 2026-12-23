@@ -276,7 +276,7 @@ class MaintenanceRecommendationOut(BaseModel):
     evidence: Dict[str, Any]
     reason: str
     reason_source: Literal["template", "llm"]
-    status: Literal["pending", "approved", "rejected", "done"]
+    status: Literal["pending", "approved", "rejected", "done", "expired"]
     decided_at: Optional[datetime]
     decision_note: Optional[str]
     completed_at: Optional[datetime]
