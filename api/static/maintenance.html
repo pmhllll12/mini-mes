@@ -146,11 +146,18 @@ function card(r) {
     ${facts(r.evidence)}${actions}</div>`;
 }
 
+function factLine(e) {
+  const parts = [`경보 ${e.alarm_count}번(${e.alarm_minutes}분)`];
+  if (e.cycle_time_sec_alarm != null) parts.push(`경보 중 사이클타임 ${e.cycle_time_sec_alarm}초${e.cycle_time_sec_baseline != null ? ` (평소 ${e.cycle_time_sec_baseline}초)` : ""}`);
+  if (e.defect_rate_alarm != null) parts.push(`불량률 ${(e.defect_rate_alarm * 100).toFixed(1)}%${e.defect_rate_baseline != null ? ` (평소 ${(e.defect_rate_baseline * 100).toFixed(1)}%)` : ""}`);
+  return parts.join(" · ");
+}
+
 function history(r) {
   const when = r.completed_at || r.decided_at;
   return `<div class="hist"><div class="top"><span><b>${title(r)}</b> <span class="hint">${time(r.created_at)} 추천${when ? ` · ${time(when)} 처리` : ""}</span></span>
     <span class="badge ${r.status}">${LABEL[r.status]}</span></div>
-    <p>${esc(r.reason)}</p>${r.decision_note ? `<p><b>${r.status === "rejected" ? "거절 사유" : "메모"}:</b> ${esc(r.decision_note)}</p>` : ""}</div>`;
+    <p>${esc(r.reason)}</p><div class="hint">${esc(factLine(r.evidence))}</div>${r.decision_note ? `<p><b>${r.status === "rejected" ? "거절 사유" : "메모"}:</b> ${esc(r.decision_note)}</p>` : ""}</div>`;
 }
 
 async function load() {

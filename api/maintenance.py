@@ -3,7 +3,8 @@
 
 - 추천 여부는 규칙으로만 정한다 (같은 데이터면 같은 결과). 경보 1건마다 추천하면 승인할 사람이 다 볼 수 없어 반복을 기준으로 한다.
   기본값(6시간에 5건, 설비당 24시간에 1번)은 서버 30일 경보 703건을 재생해 하루 평균 약 1건이 되도록 정했다 (2026-12-23)
-- 이유 문장은 LLM이 쓰되(write_llm_reasons), 실패하거나 근거에 없는 숫자를 쓰면 고정 문장(template_reason)을 그대로 둔다
+- 이유 문장은 LLM이 쓰되(write_llm_reasons), 실패하거나 숫자를 쓰면 고정 문장(template_reason)을 그대로 둔다.
+  숫자는 화면이 evidence에서 직접 보여 준다 (12-23 서버에서 Gemini가 경보 중 값 17.76초를 "차이가 17.76초"라고 잘못 썼다)
 - 상태: pending(승인 대기) -> approved(승인) -> done(정비 완료) / pending -> rejected(거절) / pending -> expired(48시간 미처리).
   설비당 진행 중(pending, approved) 추천은 1건뿐이다 (DB 부분 유일 인덱스)
 - 시뮬레이터 설비는 정비에 반응하지 않는다. 정비 효과가 아니라 추천 -> 승인 -> 기록 흐름을 다룬다
@@ -99,21 +100,15 @@ def template_reason(evidence: dict) -> str:
 REASON_SYSTEM_PROMPT = """너는 제조 현장의 정비 담당자에게 정비 추천 이유를 설명한다. 추천할지는 이미 규칙이 정했고, 너는 이유만 쓴다.
 
 - 한국어 존댓말 2~3문장. 제목, 목록, 마크다운 없이 문장만 쓴다.
-- 주어진 근거에 있는 숫자만 그대로 쓴다. 새로 계산하거나 반올림한 숫자를 쓰지 않는다.
+- 숫자를 쓰지 않는다. 수치는 화면이 따로 보여 준다. "평소보다 길어졌습니다"처럼 방향과 정도만 말한다.
 - 고장 원인이나 교체할 부품을 추측하지 않는다. 정비하면 좋아진다고 단정하지 않는다.
 - 평소와 비교해 무엇이 달라졌는지를 쉬운 말로 먼저 말한다. 차이가 작으면 작다고 쓴다."""
 
 MAX_REASON_CHARS = 500
-_NUMBER = re.compile(r"\d+(?:\.\d+)?")
-_UNIT_PHRASE = re.compile(r"(?<![\d.])1(?=개|대)")  # "제품 1개를 만드는 시간" 같은 표현은 근거 수치가 아니다
-
-
-def _numbers(value: str) -> set:
-    return {float(n) for n in _NUMBER.findall(value)}
 
 
 def llm_reason(provider, rec: Rec) -> Optional[str]:
-    """LLM이 쓴 이유. 쓸 수 없는 답이면 None (끊긴 답, 너무 긴 답, 근거에 없는 숫자)"""
+    """LLM이 쓴 이유. 쓸 수 없는 답이면 None (끊긴 답, 너무 긴 답, 숫자가 들어간 답)"""
     facts = template_reason(rec.evidence)
     prompt = f"설비: {rec.equipment_id}\n근거: {facts}\n\n이 설비의 정비를 추천하는 이유를 써라."
     # max_rounds=0이면 도구 호출 없이 답변만 받는다
@@ -122,9 +117,8 @@ def llm_reason(provider, rec: Rec) -> Optional[str]:
     if result.stop != "answer" or not answer or len(answer) > MAX_REASON_CHARS:
         log.warning("정비 추천 이유: 쓸 수 없는 답 (stop=%s, %d자)", result.stop, len(answer))
         return None
-    unknown = _numbers(_UNIT_PHRASE.sub("", answer.replace(rec.equipment_id, ""))) - _numbers(facts)
-    if unknown:
-        log.warning("정비 추천 이유: 근거에 없는 숫자 %s", sorted(unknown))
+    if re.search(r"\d", answer.replace(rec.equipment_id, "")):
+        log.warning("정비 추천 이유: 숫자가 들어간 답은 쓰지 않음")
         return None
     return answer
 
