@@ -25,6 +25,7 @@ from quality import calculate_defect_summary
 from anomaly import DRIFT_ALARM_CSV_COLUMNS, list_drift_alarms, summarize_anomalies
 import machining_quality_query as mqq
 import inspection as insp
+import maintenance as maint
 import rag
 from embedders import EmbedderUnavailable, get_embedder, search_models
 from report import REPORT_COLUMNS, build_daily_report, load_daily_reports, save_daily_report, yesterday_kst
@@ -286,6 +287,81 @@ def get_drift_alarms(
         media_type="text/csv",
         headers={"Content-Disposition": f"attachment; filename=drift_alarms_{start.date()}_{end.date()}.csv"},
     )
+
+
+# ---------- 정비 추천 (규칙이 추천, 사람이 승인/거절) ----------
+
+@app.post("/maintenance-recommendations/generate", response_model=List[schemas.MaintenanceRecommendationOut])
+def generate_maintenance_recommendations(
+    equipment_ids: Optional[List[str]] = Query(None, description="비워두면 등록된 모든 설비를 대상으로 함"),
+    db: Session = Depends(get_db),
+):
+    """열화 경보가 반복된 설비의 정비 추천을 만들고, 이번에 새로 만든 것만 돌려준다 (없으면 빈 목록).
+    진행 중인 추천이 있거나 최근에 추천한 설비는 건너뛰므로 여러 번 불러도 안전하다.
+    """
+    return maint.generate_recommendations(db, _resolve_equipment_ids(db, equipment_ids))
+
+
+@app.get("/maintenance-recommendations", response_model=List[schemas.MaintenanceRecommendationOut])
+def get_maintenance_recommendations(
+    equipment_ids: Optional[List[str]] = Query(None, description="비워두면 등록된 모든 설비를 대상으로 함"),
+    status: Optional[str] = Query(None, pattern="^(pending|approved|rejected|done)$"),
+    days: int = Query(30, ge=1, le=366),
+    limit: int = Query(100, ge=1, le=500, description="json만 적용 (csv는 기간 전체)"),
+    format: str = Query("json", pattern="^(json|csv)$", description="csv면 바로 내려받기"),
+    db: Session = Depends(get_db),
+):
+    """최근 N일 정비 추천, 최신순. 진행 중(pending, approved)인 추천은 기간보다 오래됐어도 포함"""
+    end = datetime.now(timezone.utc)
+    start = end - timedelta(days=days)
+    rows = maint.list_recommendations(db, _resolve_equipment_ids(db, equipment_ids), start, status,
+                                      limit if format == "json" else None)
+    if format == "json":
+        return rows
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(maint.MAINTENANCE_CSV_COLUMNS)
+    for r in rows:
+        writer.writerow([
+            v.isoformat() if isinstance(v, datetime) else ("" if v is None else v)
+            for v in (getattr(r, c) for c in maint.MAINTENANCE_CSV_COLUMNS)
+        ])
+    buffer.seek(0)
+    return StreamingResponse(
+        buffer,
+        media_type="text/csv",
+        headers={"Content-Disposition": f"attachment; filename=maintenance_{start.date()}_{end.date()}.csv"},
+    )
+
+
+def _maintenance_action(action, *args):
+    try:
+        rec = action(*args)
+    except maint.MaintenanceStateError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    if rec is None:
+        raise HTTPException(status_code=404, detail="maintenance recommendation not found")
+    return rec
+
+
+@app.post("/maintenance-recommendations/{recommendation_id}/approve", response_model=schemas.MaintenanceRecommendationOut)
+def approve_maintenance(recommendation_id: int, payload: Optional[schemas.MaintenanceApproveIn] = None,
+                        db: Session = Depends(get_db)):
+    """승인 대기 중인 추천을 승인 (메모는 선택)"""
+    return _maintenance_action(maint.approve, db, recommendation_id, payload.note if payload else None)
+
+
+@app.post("/maintenance-recommendations/{recommendation_id}/reject", response_model=schemas.MaintenanceRecommendationOut)
+def reject_maintenance(recommendation_id: int, payload: schemas.MaintenanceRejectIn, db: Session = Depends(get_db)):
+    """승인 대기 중인 추천을 거절 (사유 필수)"""
+    return _maintenance_action(maint.reject, db, recommendation_id, payload.note)
+
+
+@app.post("/maintenance-recommendations/{recommendation_id}/complete", response_model=schemas.MaintenanceRecommendationOut)
+def complete_maintenance(recommendation_id: int, db: Session = Depends(get_db)):
+    """승인된 정비를 마쳤다고 표시. 이후 추천은 이 시각 뒤의 경보만 센다"""
+    return _maintenance_action(maint.complete, db, recommendation_id)
 
 
 # ---------- 비전 검사 (판정은 vision-worker) ----------

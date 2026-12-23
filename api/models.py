@@ -1,5 +1,5 @@
 from sqlalchemy import (
-    LargeBinary, Column, String, Integer, Numeric, Boolean, Date, TIMESTAMP, BigInteger, ForeignKey, Float, SmallInteger, text,
+    LargeBinary, Column, String, Integer, Numeric, Boolean, Date, TIMESTAMP, BigInteger, ForeignKey, Float, SmallInteger, Text, text,
     CheckConstraint, Index, UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -80,6 +80,32 @@ class DriftAlarm(Base):
     raised_score = Column(Numeric(10, 4), nullable=False)
     threshold = Column(Numeric(10, 4), nullable=False)
     cleared_ts = Column(TIMESTAMP(timezone=True))
+
+
+class MaintenanceRecommendation(Base):
+    """정비 추천 1건 (db/schema.sql과 같은 정의 - 운영 DB에서는 create_all이 이 테이블을 만든다)"""
+    __tablename__ = "maintenance_recommendation"
+    __table_args__ = (
+        CheckConstraint("reason_source IN ('template', 'llm')"),
+        CheckConstraint("status IN ('pending', 'approved', 'rejected', 'done')"),
+        Index("idx_maintenance_recommendation_equipment_created", "equipment_id", text("created_at DESC")),
+        Index("uq_maintenance_recommendation_open", "equipment_id", unique=True,
+              postgresql_where=text("status IN ('pending', 'approved')")),
+    )
+
+    recommendation_id = Column(BigInteger, primary_key=True, autoincrement=True)
+    equipment_id = Column(String(20), ForeignKey("equipment.equipment_id"), nullable=False)
+    created_at = Column(TIMESTAMP(timezone=True), server_default=text("now()"), nullable=False)
+    window_start = Column(TIMESTAMP(timezone=True), nullable=False)
+    window_end = Column(TIMESTAMP(timezone=True), nullable=False)
+    alarm_count = Column(Integer, nullable=False)
+    evidence = Column(JSONB, nullable=False)
+    reason = Column(Text, nullable=False)
+    reason_source = Column(String(10), nullable=False, server_default=text("'template'"))
+    status = Column(String(10), nullable=False, server_default=text("'pending'"))
+    decided_at = Column(TIMESTAMP(timezone=True))
+    decision_note = Column(Text)
+    completed_at = Column(TIMESTAMP(timezone=True))
 
 
 class MachiningQualityRecord(Base):
