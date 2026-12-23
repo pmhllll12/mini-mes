@@ -146,6 +146,13 @@ report:
   timeZone: Asia/Seoul
   image: curlimages/curl:8.22.0
 
+# 정비 추천 - 매시간 열화 경보가 반복된 설비를 확인해 추천 생성·만료 처리 (화면 /maintenance, 규칙은 api/maintenance.py)
+maintenance:
+  enabled: true
+  schedule: "5 * * * *"
+  timeZone: Asia/Seoul
+  image: curlimages/curl:8.22.0
+
 # 모니터링 - Prometheus(api·워커 스크레이프) + Grafana(대시보드 프로비저닝). docker-compose의 monitoring/ 구성과 동일
 # files/grafana-dashboard.json은 monitoring/grafana/dashboards/mini-mes.json의 복사본 (CI에서 동기화 검사)
 monitoring:
