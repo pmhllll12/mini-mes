@@ -198,6 +198,7 @@ jobs:
           helm template mini-mes charts/mini-mes > /dev/null
           helm template mini-mes charts/mini-mes --set monitoring.enabled=false --set anomalyWorker.enabled=false > /dev/null
           helm template mini-mes charts/mini-mes --set monitoring.prometheus.persistence.enabled=false > /dev/null
+          helm template mini-mes charts/mini-mes --set maintenance.enabled=false > /dev/null
           helm lint charts/mini-mes --set visionWorker.enabled=true
           helm template mini-mes charts/mini-mes --set visionWorker.enabled=true > /dev/null
           helm template mini-mes charts/mini-mes --set visionWorker.enabled=true --set monitoring.enabled=false > /dev/null

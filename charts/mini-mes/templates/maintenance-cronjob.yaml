@@ -1,0 +1,41 @@
+{{- if .Values.maintenance.enabled }}
+# 정비 추천: 매시간 열화 경보가 반복된 설비를 확인해 추천을 만들고, 48시간 지난 승인 대기 추천을 만료한다
+# (POST /maintenance-recommendations/generate). 여러 번 불러도 추천이 겹치지 않아 재시도해도 안전하다. 화면: /maintenance
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "mini-mes.fullname" . }}-maintenance
+  labels:
+    {{- include "mini-mes.labels" . | nindent 4 }}
+    app.kubernetes.io/component: maintenance
+spec:
+  schedule: {{ .Values.maintenance.schedule | quote }}
+  timeZone: {{ .Values.maintenance.timeZone | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 1800
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            {{- include "mini-mes.selectorLabels" . | nindent 12 }}
+            app.kubernetes.io/component: maintenance
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: maintenance
+              image: {{ .Values.maintenance.image }}
+              args:
+                - --fail-with-body
+                - --silent
+                - --show-error
+                # 추천마다 LLM이 이유를 쓰는 시간 포함 (설비 3대 × 제한 60초 × 최대 3번 시도)
+                - --max-time
+                - "600"
+                - -X
+                - POST
+                - http://{{ include "mini-mes.fullname" . }}-api:{{ .Values.api.service.port }}/maintenance-recommendations/generate
+{{- end }}

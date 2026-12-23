@@ -53,7 +53,7 @@ Docker Compose → K3s/Helm → Terraform → CI/CD 순으로 인프라를 단�
 | GET | `/drift-alarms?equipment_ids=&hours=&format=json\|csv` | 기간과 겹치는 열화 경보 이력 (시작·해제 시각, 진행 중 여부, 지속 시간, 시작 점수), `format=csv`면 바로 내려받기 |
 | POST | `/maintenance-recommendations/generate` | 열화 경보가 반복된 설비(기본 6시간에 5건 이상, 설비당 24시간에 1번)의 정비 추천 생성. 판단은 규칙만 사용, 이유 문장은 LLM이 작성(실패하면 고정 문장) |
 | GET | `/maintenance-recommendations?equipment_ids=&status=&days=&format=json\|csv` | 정비 추천과 근거 수치·처리 이력 |
-| POST | `/maintenance-recommendations/{id}/approve`, `/reject`, `/complete` | 사람이 승인·거절(사유 필수)·정비 완료 처리. 이미 처리된 추천이면 409. 48시간 동안 처리하지 않으면 자동 만료 |
+| POST | `/maintenance-recommendations/{id}/approve`, `/reject`, `/complete` | 사람이 승인·거절(사유 필수)·정비 완료 처리. 이미 처리된 추천이면 409. 48시간 동안 처리하지 않으면 자동 만료. Helm CronJob이 매시 5분에 생성 API 호출 |
 | GET | `/export/production-logs?equipment_ids=&start=&end=` | 생산실적 CSV 다운로드 |
 | GET | `/machining-quality?start=&end=&pass_or_fail=&include_serial_conflict=&include_constant=&limit=&format=json\|csv` | 정밀가공 품질(KAMP) 가공 건 목록, `format=csv`면 바로 내려받기. 상수 열 13개는 기본 제외. 공개 서버에서는 basic-auth (원본 재배포 방지) |
 | GET | `/machining-quality/summary?start=&end=&bucket=hour\|day&include_serial_conflict=` | 정밀가공 불합격률(전체·KST 시/일별), 합격·불합격 그룹 간 차이가 큰 센서(효과크기 순), 배치 예측이 있으면 `prediction`(예측 vs 실제 판정, 학습 기간 이후·도착한 행만) |
@@ -661,6 +661,7 @@ kubectl scale deploy/mini-mes-simulator --replicas=1
 | 7주 | Terraform(Oracle Cloud: VCN·보안 목록·A1 VM + cloud-init K3s), CI에서 amd64/arm64 이미지를 GHCR에 푸시·Terraform 검사, 문서화·데모 영상 — 10-02 VM 생성·서버 배포(Cloudflare Tunnel 공개), [시연 영상](https://youtu.be/lURO3deVYwU) | ✅ |
 | 8~10주 | 비전검사: MVTec AD PatchCore 이상탐지(metal_nut·screw), NEU-DET YOLO11n 불량 유형 탐지, ONNX CPU 워커, `/inspections` API·`/inspect` 화면, 불량 시 품질 이벤트 자동 생성, 시뮬레이터 가상 연결, Grafana 패널, Helm·CI 연결 | 진행 중 (12-08 서버 배포) |
 | 11~13주 | RAG(pgvector, 가상 작업표준서) + 원인분석 에이전트 + MLOps — 계획: [docs/vision-rca-plan.md](docs/vision-rca-plan.md) | 진행 중 (12-04 pgvector·가상 문서 28개·검색 API·검색 평가, 12-08 서버 배포) |
+| 추가 (12-23) | 정비 추천: 열화 경보 반복 설비를 규칙으로 추천, LLM이 이유 작성, 사람이 승인·거절·완료(`/maintenance`), 매시간 자동 실행 CronJob | ✅ (서버 배포 전) |
 
 ## 알려진 한계
 
