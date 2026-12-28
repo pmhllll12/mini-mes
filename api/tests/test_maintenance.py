@@ -336,3 +336,41 @@ def test_message_shows_evidence_and_deadline():
     [embed] = notify.build_message(rec, "설비", "created", created)["embeds"]
     assert [f["value"] for f in embed["fields"]] == ["5번", "18.24초 (평소 15.05초)", "6.9% (평소 3.3%)", "12-28 22:05"]
     assert "url" not in embed
+
+
+def _evidence(cycle=None, cycle_base=None, defect=None, defect_base=None):
+    return {"cycle_time_sec_alarm": cycle, "cycle_time_sec_baseline": cycle_base,
+            "defect_rate_alarm": defect, "defect_rate_baseline": defect_base}
+
+
+@pytest.mark.parametrize("evidence,expected", [
+    # 12-28 점검에서 "다소"·"많이"로 갈렸던 두 추천 (+19%, +21%)
+    (_evidence(9.52, 8.02, 0.0543, 0.0333), ["많이 길어졌", "많이 높아졌"]),
+    (_evidence(9.74, 8.02, 0.0839, 0.0341), ["많이 길어졌", "많이 높아졌"]),
+    (_evidence(11, 10, 0.039, 0.03), ["조금 길어졌", "조금 높아졌"]),
+    (_evidence(11.5, 10, 0.045, 0.03), ["많이 길어졌", "많이 높아졌"]),  # 경계값은 "많이"
+    (_evidence(10.4, 10, 0.03, 0.03), ["비슷", "비슷"]),
+    (_evidence(9, 10, 0.01, 0.03), ["조금 짧아졌", "많이 낮아졌"]),
+    (_evidence(9, None, 0.01, 0), []),
+])
+def test_degree_words_come_from_numbers(evidence, expected):
+    assert list(maint.degree_phrases(evidence).values()) == expected
+
+
+@pytest.mark.parametrize("answer,ok", [
+    ("사이클타임이 평소보다 많이 길어졌고 불량률도 조금 높아졌습니다. 점검을 추천합니다.", True),
+    ("사이클타임이 평소보다 다소 길어졌고 불량률도 조금 높아졌습니다.", False),
+    ("사이클타임이 평소보다 조금 길어졌고 불량률도 많이 높아졌습니다.", False),  # 서로 바뀜
+    ("사이클타임이 평소보다 많이 길어졌습니다.", False),  # 불량률이 빠짐
+    ("경보가 매우 잦았고 사이클타임이 많이 길어졌으며 불량률이 조금 높아졌습니다.", False),
+])
+def test_llm_answer_must_keep_degree_words(answer, ok):
+    prompts = []
+
+    class Provider(FakeProvider):
+        def run(self, user_text, run_tool, max_rounds):
+            prompts.append(user_text)
+            return super().run(user_text, run_tool, max_rounds)
+    rec = models.MaintenanceRecommendation(equipment_id="EQ-002", evidence=_evidence(12, 10, 0.04, 0.03))
+    assert maint.llm_reason(Provider(answer), rec) == (answer if ok else None)
+    assert "많이 길어졌습니다" in prompts[0] and not any(c.isdigit() for c in prompts[0].replace("EQ-002", ""))
