@@ -88,6 +88,14 @@ CREATE INDEX IF NOT EXISTS idx_maintenance_recommendation_equipment_created
 CREATE UNIQUE INDEX IF NOT EXISTS uq_maintenance_recommendation_open
     ON maintenance_recommendation (equipment_id) WHERE status IN ('pending', 'approved');
 
+-- 보낸 정비 추천 Discord 알림 (api/maintenance_notify.py). 추천마다 종류별로 한 번만 보낸다
+CREATE TABLE IF NOT EXISTS maintenance_notification (
+    recommendation_id BIGINT NOT NULL REFERENCES maintenance_recommendation(recommendation_id) ON DELETE CASCADE,
+    kind              VARCHAR(10) NOT NULL CHECK (kind IN ('created', 'expiring')),   -- 새 추천 / 만료 임박
+    sent_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (recommendation_id, kind)
+);
+
 -- 초기 설비 3대 시드 데이터
 INSERT INTO equipment (equipment_id, name, line_id, status) VALUES
     ('EQ-001', 'CNC 가공기 1호', 'LINE-A', 'idle'),

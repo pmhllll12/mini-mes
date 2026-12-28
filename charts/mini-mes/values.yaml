@@ -151,6 +151,7 @@ maintenance:
   enabled: true
   schedule: "5 * * * *"
   timeZone: Asia/Seoul
+  remindHours: 12   # 승인 대기 추천이 만료되기 몇 시간 전에 Discord로 다시 알릴지 (웹훅 Secret은 monitoring.grafana.alerting과 같음)
   image: curlimages/curl:8.22.0
 
 # 모니터링 - Prometheus(api·워커 스크레이프) + Grafana(대시보드 프로비저닝). docker-compose의 monitoring/ 구성과 동일

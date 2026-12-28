@@ -126,7 +126,7 @@ PC (WSL2 · Docker)                                                        ↓
 | anomaly-worker | Deployment · Service(메트릭) · PVC(모델) | 모델은 PVC에 저장, 파드를 다시 만들어도 유지 |
 | Prometheus · Grafana | Deployment · Service · PVC(Prometheus) · ConfigMap | compose의 `monitoring/` 구성과 같음, 대시보드 프로비저닝 |
 | 일일 리포트 | CronJob | 매일 00:10 `Asia/Seoul`에 `POST /reports/daily` (전날 리포트 저장) |
-| 정비 추천 (`maintenance.enabled`) | CronJob | 매시 5분에 `POST /maintenance-recommendations/generate` (추천 생성, 48시간 지난 승인 대기 추천 만료). 화면·조회는 공개, 승인·거절·완료는 basic-auth |
+| 정비 추천 (`maintenance.enabled`) | CronJob | 매시 5분에 `POST /maintenance-recommendations/generate` (추천 생성, 48시간 지난 승인 대기 추천 만료, 새 추천·만료 12시간 전 Discord 알림 — 웹훅 Secret은 Grafana와 공유). 화면·조회는 공개, 승인·거절·완료는 basic-auth |
 | 알림 | Grafana 알림 규칙 ConfigMap, 웹훅 Secret(optional) | 열화 경보·급변 이상 다발·수집 대상 다운·모델 없음, 학습 GPU 온도 위험·노드 다운 → Discord |
 | 학습 GPU 수집 (`monitoring.gpuNode.enabled`, 기본 꺼짐) | Prometheus job `gpu-node` · Secret 볼륨(optional) | 집 PC exporter를 Cloudflare Tunnel로 수집, Access 서비스 토큰 헤더는 Secret 파일에서 (아래 "학습 GPU 원격 모니터링") |
 | 데모 데이터 (`simulator.enabled`, 기본 꺼짐) | Deployment · ConfigMap(`files/simulate.py`) | api 이미지에 시뮬레이터 스크립트를 마운트해 실행 (별도 이미지 없음), 클러스터 안에서 api Service로 직접 전송 |

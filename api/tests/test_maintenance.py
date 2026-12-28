@@ -1,14 +1,18 @@
 """정비 추천. 실제 설비(시뮬레이터·워커가 쓰는 행)와 섞이지 않게 테스트 전용 설비를 만들어 쓴다"""
 import csv
 import io
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import pytest
+import requests
 from fastapi import HTTPException
 from sqlalchemy import text
 
 import main
 import maintenance as maint
+import maintenance_notify as notify
 import models
 from database import SessionLocal, engine
 from nlq_providers import NLQResult
@@ -35,6 +39,7 @@ def no_llm(monkeypatch):
     def unavailable(requested, system_prompt=None):
         raise HTTPException(status_code=503, detail="LLM 없음")
     monkeypatch.setattr(main, "get_nlq_provider", unavailable)
+    monkeypatch.delenv("DISCORD_WEBHOOK_URL", raising=False)
 
 
 class FakeProvider:
@@ -232,3 +237,102 @@ def test_maintenance_page(client):
     assert res.status_code == 200 and "__" not in res.text
     assert 'href="/maintenance"' in client.get("/chat").text
     assert 'href="/maintenance"' in client.get("/inspect").text
+
+
+WEBHOOK = "https://discord.invalid/api/webhooks/1/secret-token"
+
+
+@pytest.fixture()
+def discord(monkeypatch):
+    """보낸 메시지를 모으는 가짜 Discord. status를 바꾸거나 error를 넣어 실패를 흉내 낸다"""
+    class Fake:
+        sent, status, error = [], 204, None
+
+    fake = Fake()
+    fake.sent = []
+
+    def post(url, json, timeout):
+        assert url == WEBHOOK
+        if fake.error:
+            raise fake.error
+        fake.sent.append(json)
+        res = requests.Response()
+        res.status_code = fake.status
+        return res
+    monkeypatch.setenv("DISCORD_WEBHOOK_URL", WEBHOOK)
+    monkeypatch.setenv("MES_PUBLIC_URL", "https://mes.example/")
+    monkeypatch.setattr(notify.requests, "post", post)
+    return fake
+
+
+def test_new_recommendation_is_notified_once(client, db, discord):
+    _alarms(db, datetime.now(timezone.utc), FIVE)
+    [rec] = _generate(client)
+    assert _generate(client) == []
+    [message] = discord.sent
+    [embed] = message["embeds"]
+    assert embed["title"] == f"정비 추천 · {EQ} 테스트 설비"
+    assert rec["reason"] in embed["description"] and embed["url"] == "https://mes.example/maintenance"
+    assert message["allowed_mentions"] == {"parse": []}
+
+
+def test_reminder_is_sent_once_before_expiry(db, discord):
+    rid = _add_rec(db, 0, "pending")
+    created = db.get(models.MaintenanceRecommendation, rid).created_at
+    for hours in (0, 35, 36.5, 37.5, 47):
+        notify.notify_pending(db, [EQ], created + timedelta(hours=hours))
+    titles = [m["embeds"][0]["title"] for m in discord.sent]
+    assert titles == [f"정비 추천 · {EQ} 테스트 설비", f"정비 추천 만료 약 12시간 전 · {EQ} 테스트 설비"]
+
+
+@pytest.mark.parametrize("status", ["approved", "rejected", "done", "expired"])
+def test_handled_recommendation_is_not_notified(db, discord, status):
+    _add_rec(db, 40, status)
+    assert notify.notify_pending(db, [EQ]) == 0 and discord.sent == []
+
+
+@pytest.mark.parametrize("status,error", [(429, None), (204, requests.ConnectionError(f"failed: {WEBHOOK}"))])
+def test_failed_notification_keeps_recommendation_and_retries(client, db, discord, caplog, status, error):
+    _alarms(db, datetime.now(timezone.utc), FIVE)
+    discord.status, discord.error = status, error
+    [rec] = _generate(client)
+    assert rec["status"] == "pending"
+    assert "발송 실패" in caplog.text and "secret-token" not in caplog.text
+    discord.sent, discord.status, discord.error = [], 204, None
+    _generate(client)
+    _generate(client)
+    assert len(discord.sent) == 1
+
+
+def test_concurrent_runs_send_only_one(db, discord, monkeypatch):
+    _add_rec(db, 0, "pending")
+    fast_post = notify.requests.post
+
+    def slow_post(*args, **kwargs):
+        time.sleep(0.5)  # 두 실행이 발송 구간에서 겹치게
+        return fast_post(*args, **kwargs)
+    monkeypatch.setattr(notify.requests, "post", slow_post)
+
+    def run(_):
+        with SessionLocal() as session:
+            return notify.notify_pending(session, [EQ])
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(run, range(2))) == [0, 1]
+    assert len(discord.sent) == 1
+
+
+def test_no_webhook_sends_nothing(client, db, discord, monkeypatch):
+    monkeypatch.setenv("DISCORD_WEBHOOK_URL", "")
+    _alarms(db, datetime.now(timezone.utc), FIVE)
+    assert len(_generate(client)) == 1 and discord.sent == []
+
+
+def test_message_shows_evidence_and_deadline():
+    created = datetime(2026, 12, 26, 13, 5, tzinfo=timezone.utc)
+    rec = models.MaintenanceRecommendation(
+        equipment_id=EQ, created_at=created, alarm_count=5, reason="이유",
+        evidence={"cycle_time_sec_alarm": 18.24, "cycle_time_sec_baseline": 15.05,
+                  "defect_rate_alarm": 0.069, "defect_rate_baseline": 0.0331})
+    [embed] = notify.build_message(rec, "설비", "created", created)["embeds"]
+    assert [f["value"] for f in embed["fields"]] == ["5번", "18.24초 (평소 15.05초)", "6.9% (평소 3.3%)", "12-28 22:05"]
+    assert "url" not in embed
