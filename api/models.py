@@ -108,6 +108,17 @@ class MaintenanceRecommendation(Base):
     completed_at = Column(TIMESTAMP(timezone=True))
 
 
+class MaintenanceNotification(Base):
+    """보낸 정비 추천 알림. 추천마다 종류별로 한 번만 보낸다 (운영 DB에서는 create_all이 이 테이블을 만든다)"""
+    __tablename__ = "maintenance_notification"
+    __table_args__ = (CheckConstraint("kind IN ('created', 'expiring')"),)
+
+    recommendation_id = Column(BigInteger, ForeignKey("maintenance_recommendation.recommendation_id", ondelete="CASCADE"),
+                               primary_key=True)
+    kind = Column(String(10), primary_key=True)
+    sent_at = Column(TIMESTAMP(timezone=True), server_default=text("now()"), nullable=False)
+
+
 class MachiningQualityRecord(Base):
     """정밀가공 품질보증 데이터셋(KAMP) 1건. 설비 테이블과 연결하지 않는 별도 도메인 (db/schema.sql 주석 참고)"""
     __tablename__ = "machining_quality_record"

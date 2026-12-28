@@ -61,6 +61,19 @@ spec:
               value: {{ .Values.nlq.dailyLimit | quote }}
             - name: NLQ_ALLOWED_PROVIDERS
               value: {{ .Values.nlq.allowedProviders | quote }}
+            # 정비 추천 알림 - Grafana 알림과 같은 웹훅 Secret (없으면 알림만 보내지 않음)
+            - name: DISCORD_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.monitoring.grafana.alerting.existingSecret | default (printf "%s-alerting" (include "mini-mes.fullname" .)) }}
+                  key: DISCORD_WEBHOOK_URL
+                  optional: true
+            - name: MAINT_REMIND_HOURS
+              value: {{ .Values.maintenance.remindHours | quote }}
+            {{- if .Values.ingress.enabled }}
+            - name: MES_PUBLIC_URL       # 알림에 넣는 정비 추천 화면 링크
+              value: "https://{{ .Values.ingress.host }}"
+            {{- end }}
             {{- if and .Values.ingress.enabled .Values.monitoring.enabled }}
             - name: GRAFANA_PUBLIC_URL   # 채팅 화면의 대시보드 링크
               value: "https://{{ .Values.ingress.host }}/grafana/"

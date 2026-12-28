@@ -43,6 +43,9 @@ services:
       RAG_CORPUS_DIR: /rag-corpus
       RAG_EMBEDDER: ${RAG_EMBEDDER:-multilingual-e5-small}
       RAG_SEARCH_MODELS: ${RAG_SEARCH_MODELS:-}
+      # 정비 추천 Discord 알림 (비우면 보내지 않음). MES_PUBLIC_URL은 알림에 넣는 화면 링크
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+      MES_PUBLIC_URL: ${MES_PUBLIC_URL:-}
     volumes:
       - ./models/rag:/rag-models:ro
       - ./docs/rag-corpus:/rag-corpus:ro

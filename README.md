@@ -53,7 +53,7 @@ Docker Compose → K3s/Helm → Terraform → CI/CD 순으로 인프라를 단�
 | GET | `/drift-alarms?equipment_ids=&hours=&format=json\|csv` | 기간과 겹치는 열화 경보 이력 (시작·해제 시각, 진행 중 여부, 지속 시간, 시작 점수), `format=csv`면 바로 내려받기 |
 | POST | `/maintenance-recommendations/generate` | 열화 경보가 반복된 설비(기본 6시간에 5건 이상, 설비당 24시간에 1번)의 정비 추천 생성. 판단은 규칙만 사용, 이유 문장은 LLM이 작성(실패하면 고정 문장) |
 | GET | `/maintenance-recommendations?equipment_ids=&status=&days=&format=json\|csv` | 정비 추천과 근거 수치·처리 이력 |
-| POST | `/maintenance-recommendations/{id}/approve`, `/reject`, `/complete` | 사람이 승인·거절(사유 필수)·정비 완료 처리. 이미 처리된 추천이면 409. 48시간 동안 처리하지 않으면 자동 만료. Helm CronJob이 매시 5분에 생성 API 호출 |
+| POST | `/maintenance-recommendations/{id}/approve`, `/reject`, `/complete` | 사람이 승인·거절(사유 필수)·정비 완료 처리. 이미 처리된 추천이면 409. 48시간 동안 처리하지 않으면 자동 만료. Helm CronJob이 매시 5분에 생성 API 호출. 새 추천과 만료 12시간 전 미처리 추천은 Discord로 한 번씩 알림(`DISCORD_WEBHOOK_URL`이 있을 때) |
 | GET | `/export/production-logs?equipment_ids=&start=&end=` | 생산실적 CSV 다운로드 |
 | GET | `/machining-quality?start=&end=&pass_or_fail=&include_serial_conflict=&include_constant=&limit=&format=json\|csv` | 정밀가공 품질(KAMP) 가공 건 목록, `format=csv`면 바로 내려받기. 상수 열 13개는 기본 제외. 공개 서버에서는 basic-auth (원본 재배포 방지) |
 | GET | `/machining-quality/summary?start=&end=&bucket=hour\|day&include_serial_conflict=` | 정밀가공 불합격률(전체·KST 시/일별), 합격·불합격 그룹 간 차이가 큰 센서(효과크기 순), 배치 예측이 있으면 `prediction`(예측 vs 실제 판정, 학습 기간 이후·도착한 행만) |

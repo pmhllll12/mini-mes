@@ -26,6 +26,7 @@ from anomaly import DRIFT_ALARM_CSV_COLUMNS, list_drift_alarms, summarize_anomal
 import machining_quality_query as mqq
 import inspection as insp
 import maintenance as maint
+import maintenance_notify
 import rag
 from embedders import EmbedderUnavailable, get_embedder, search_models
 from report import REPORT_COLUMNS, build_daily_report, load_daily_reports, save_daily_report, yesterday_kst
@@ -299,8 +300,10 @@ def generate_maintenance_recommendations(
     """열화 경보가 반복된 설비의 정비 추천을 만들고, 이번에 새로 만든 것만 돌려준다 (없으면 빈 목록).
     진행 중인 추천이 있거나 최근에 추천한 설비는 건너뛰므로 여러 번 불러도 안전하다.
     이유는 LLM이 쓰고, LLM 설정이 없거나 실패하면 고정 문장을 쓴다. 설비당 하루 1건 이하라 방문자 질문 상한(NLQ_DAILY_LIMIT)에는 넣지 않는다.
+    승인 대기 추천은 새로 생겼을 때와 만료가 가까울 때 Discord로 알린다 (DISCORD_WEBHOOK_URL이 있을 때만).
     """
-    recs = maint.generate_recommendations(db, _resolve_equipment_ids(db, equipment_ids))
+    targets = _resolve_equipment_ids(db, equipment_ids)
+    recs = maint.generate_recommendations(db, targets)
     if recs:
         try:
             provider = get_nlq_provider(None, maint.REASON_SYSTEM_PROMPT)
@@ -308,6 +311,7 @@ def generate_maintenance_recommendations(
             log.info("정비 추천 이유는 고정 문장 사용: %s", e.detail)
         else:
             maint.write_llm_reasons(db, recs, provider)
+    maintenance_notify.notify_pending(db, targets)
     return recs
 
 
