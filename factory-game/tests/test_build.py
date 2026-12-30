@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from build import CELL, FIXED, HEIGHT, LEVELS, MAX_GAP, MAX_OPS, SPACE, TICK, WIDTH, BuildGames, Plant
+from build import CARE_AT, CARE_SECONDS, CELL, FIXED, HEIGHT, LEVELS, LIFE, LIFE_MIN, MAX_GAP, MAX_OPS, SPACE, TICK, WEAR_LEVEL, WIDTH, WRONG_SECONDS, BuildGames, Plant
 from session import GameError
 
 
@@ -203,10 +203,14 @@ def test_every_level_can_be_finished_with_what_is_open():
         start = plant.tick
         while plant.level == level:
             plant.step()
-            assert plant.tick - start < 300 / TICK, f"{level}번 목표를 5분 안에 못 채움"
+            for u in plant.grid.values():                                # 닳은 설비는 미리 정비한다
+                if u.cond and not u.cond.rest and u.cond.wear >= CARE_AT * LIFE / TICK:
+                    plant.care({"x": u.x, "y": u.y})
+            assert plant.tick - start < 420 / TICK, f"{level}번 목표를 7분 안에 못 채움"
         took.append(round((plant.tick - start) * TICK))
     state = plant.state()
-    assert state["goal"] is None and state["level"] == len(LEVELS) and state["shipped"]["controller"] >= 10, took
+    assert state["goal"] is None and state["level"] == len(LEVELS) and state["shipped"]["controller"] >= 60, took
+    assert state["upkeep"]["faults"] == 0 and state["upkeep"]["cared"] > 0
 
 
 def test_locked_machines_are_refused_until_the_goal_is_met():
@@ -285,3 +289,143 @@ def test_old_layout_without_progress_opens_what_it_uses():
     """1단계 때 저장한 배치에는 진행 상황이 없다. 지은 조립기를 쓸 수 있는 단계부터 이어진다"""
     plant = Plant(full_line())
     assert plant.level == 2 and "assembler" in plant.unlocked() and "splitter" not in plant.unlocked()
+
+
+# ---------- 가동률과 느린 곳 ----------
+
+def unit(plant, x, y):
+    return next(u for u in plant.state()["units"] if (u["x"], u["y"]) == (x, y))
+
+
+def test_bottleneck_is_the_machine_that_never_rests():
+    """가공기(부품 1분에 20개)가 조립기(30개 필요)를 못 따라간다. 고속으로 바꾸면 느린 곳이 옮겨 간다"""
+    plant = opened(4)
+    plant.apply(full_line())
+    assert plant.state()["bottleneck"] is None                      # 아직 지켜보지 않았다
+    run(plant, 120)
+    assert plant.state()["bottleneck"] == [2, 1]
+    press, assembler = unit(plant, 2, 1)["share"], unit(plant, 4, 3)["share"]
+    assert press["working"] >= 98 and 60 <= assembler["working"] <= 72 and assembler["waiting"] >= 25
+    plant.apply([put("press2", 2, 1)])
+    run(plant, 120)
+    assert plant.state()["bottleneck"] == [4, 3]
+
+
+def test_source_is_the_bottleneck_when_every_machine_waits():
+    plant = opened(4)
+    plant.apply(SHIP_LINE)
+    run(plant, 90)
+    assert plant.state()["bottleneck"] == [0, 1]
+
+
+def test_no_bottleneck_without_shipping():
+    plant = opened(4)
+    plant.apply([belt(1, 1, 0), put("press", 2, 1), belt(3, 1, 0)])
+    run(plant, 60)
+    assert plant.state()["bottleneck"] is None and unit(plant, 2, 1)["share"]["blocked"] > 50
+
+
+# ---------- 마모와 고장 ----------
+
+def break_press(seed=1):
+    """가공기가 고장 날 때까지 돌린 공장"""
+    plant = Plant(progress={"level": len(LEVELS)}, seed=seed)
+    plant.apply([belt(1, 1, 0), put("press", 2, 1)] + row(3, 10, 1) + [belt(11, 1, 1), belt(11, 2, 1), belt(11, 3, 1)])
+    press = plant.grid[(2, 1)]
+    start = plant.tick
+    while press.cond.fault is None:
+        plant.step()
+        assert (plant.tick - start) * TICK < LIFE + 30
+    assert (plant.tick - start) * TICK >= LIFE_MIN
+    return plant, press
+
+
+def test_machines_do_not_wear_before_the_level():
+    plant = opened(WEAR_LEVEL - 1)
+    plant.apply(full_line())
+    run(plant, LIFE + 60)
+    assert "wear" not in unit(plant, 2, 1) and plant.state()["upkeep"]["faults"] == 0
+    with pytest.raises(GameError, match="필요가 없습니다"):
+        Plant(full_line(), progress={"level": 3}).care({"x": 2, "y": 1})
+
+
+def test_worn_machine_breaks_and_stops_without_telling_the_cause():
+    plant, press = break_press()
+    seen = unit(plant, 2, 1)
+    assert seen["status"] == "broken" and len(seen["fault"]["actions"]) == 3 and "cause" not in seen["fault"]
+    assert any(s["state"] != "ok" for s in seen["fault"]["sensors"])
+    left, ready = press.left, press.ready
+    run(plant, 30)
+    assert (press.left, press.ready) == (left, ready)
+
+
+def test_right_action_restarts_the_machine_and_wrong_one_costs_time():
+    plant, press = break_press()
+    fault = press.cond.fault
+    wrong = [c for c in fault.choices if c != fault.cause]
+    ask = {"x": 2, "y": 1, "id": fault.fault_id}
+    assert plant.fix({**ask, "action": wrong[0]})["correct"] is False
+    with pytest.raises(GameError, match="되돌리고"):
+        plant.fix({**ask, "action": fault.cause})
+    run(plant, WRONG_SECONDS)
+    with pytest.raises(GameError, match="이미 해 본"):
+        plant.fix({**ask, "action": wrong[0]})
+    out = plant.fix({**ask, "action": fault.cause})
+    assert out["correct"] and out["seconds"] == WRONG_SECONDS and plant.state()["upkeep"]["mttr_sec"] == WRONG_SECONDS
+    run(plant, 5)
+    assert press.cond.fault is None and unit(plant, 2, 1)["status"] == "working" and unit(plant, 2, 1)["wear"] < 10
+    with pytest.raises(GameError, match="끝났거나"):
+        plant.fix({**ask, "action": fault.cause})
+
+
+def test_bad_repair_requests_are_refused():
+    plant, press = break_press()
+    fault = press.cond.fault
+    for bad in (None, [], {}, {"x": 0, "y": 1}, {"x": 1, "y": 1}, {"x": True, "y": 1}, {"x": [2], "y": 1}, {"x": 2, "y": 1},
+                {"x": 2, "y": 1, "id": True, "action": fault.cause}, {"x": 2, "y": 1, "id": fault.fault_id, "action": []},
+                {"x": 2, "y": 1, "id": fault.fault_id, "action": "x"}):
+        with pytest.raises(GameError):
+            plant.fix(bad)
+    with pytest.raises(GameError, match="이미 고장"):
+        plant.care({"x": 2, "y": 1})
+    assert fault.tried == []
+
+
+def test_care_stops_briefly_and_prevents_the_fault():
+    plant = Plant(progress={"level": len(LEVELS)}, seed=1)
+    plant.apply([belt(1, 1, 0), put("press", 2, 1)] + row(3, 10, 1) + [belt(11, 1, 1), belt(11, 2, 1), belt(11, 3, 1)])
+    for _ in range(4):
+        run(plant, 150)
+        plant.care({"x": 2, "y": 1})
+        assert unit(plant, 2, 1)["status"] == "care"
+        with pytest.raises(GameError, match="이미 정비"):
+            plant.care({"x": 2, "y": 1})
+        run(plant, CARE_SECONDS + 1)
+        assert unit(plant, 2, 1)["status"] in ("working", "waiting")
+    assert plant.state()["upkeep"] == {"faults": 0, "cared": 4, "mttr_sec": None}
+
+
+def test_rebuilding_or_reloading_does_not_repair():
+    plant, press = break_press()
+    plant.apply([{"op": "remove", "x": 2, "y": 1}, put("press2", 2, 1)])
+    assert unit(plant, 2, 1)["status"] == "broken"
+    saved = [{k: u[k] for k in ("kind", "x", "y", "dir", "wear") if k in u} for u in plant.state()["units"] if u["kind"] in ("belt", "press2")]
+    again = Plant(saved, progress={"level": len(LEVELS)})
+    run(again, 1)
+    assert unit(again, 2, 1)["status"] == "broken"
+    for bad in (-1, LIFE + 1, 1.5, True, "1"):
+        with pytest.raises(GameError):
+            Plant([{**saved[0], "wear": bad}], progress={"level": len(LEVELS)})
+
+
+def test_fault_restarts_the_clean_goal():
+    plant, press = break_press()
+    press.cond.fault, press.cond.wear, press.cond.limit = None, 0, 5
+    plant.level, plant.got = len(LEVELS) - 1, 30
+    run(plant, 10)
+    assert press.cond.fault and plant.got == 0
+
+
+def test_same_seed_gives_the_same_faults():
+    (a, pa), (b, pb) = break_press(7), break_press(7)
+    assert a.tick == b.tick and (pa.cond.fault.cause, pa.cond.fault.choices) == (pb.cond.fault.cause, pb.cond.fault.choices)

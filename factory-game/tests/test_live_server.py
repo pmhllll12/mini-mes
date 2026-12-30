@@ -149,6 +149,12 @@ def test_build_mode(server):
     belt = {"op": "place", "kind": "belt", "x": 1, "y": 1, "dir": 0}
     assert httpx2.post(url + "/api/build", json={"progress": {"level": 3}}).json()["level"] == 3
     assert httpx2.post(url + "/api/build", json={"progress": {"level": 99}}).status_code == 400
+    worn = httpx2.post(url + "/api/build", json={"layout": [{"kind": "press", "x": 2, "y": 1, "dir": 0, "wear": 200}], "progress": {"level": 5}}).json()
+    cared = httpx2.post(url + "/api/build/" + worn["id"], json={"care": {"x": 2, "y": 1}}).json()
+    assert cared["result"]["message"] and any(u["kind"] == "press" and u["status"] == "care" and u["wear"] == 0 for u in cared["units"])
+    full = [{"kind": "press", "x": x, "y": y, "dir": 0, "wear": 200} for x in range(1, 11) for y in range(8)]      # 가득 채운 공장도 다시 열린다
+    assert httpx2.post(url + "/api/build", json={"layout": full, "progress": {"level": 5}}).status_code == 200
+    assert httpx2.post(url + "/api/build/" + worn["id"], json={"fix": {"x": 2, "y": 1, "id": 1, "action": "jam"}}).status_code == 400
     made = httpx2.post(url + "/api/build", json={"layout": [belt]}).json()
     where = url + "/api/build/" + made["id"]
     assert made["rules"]["width"] == 12 and any(u["kind"] == "belt" for u in made["units"])

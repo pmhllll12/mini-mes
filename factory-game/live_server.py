@@ -6,7 +6,7 @@ AI 공장장 게임 실시간 서버 - 웹 화면 + MCP(Streamable HTTP) + 서�
 - GET  /api/play/{id}/field 현장 모드 상태 (?inspect=설비ID면 센서값도), POST는 조치 {incident_id, action}
 - POST /api/play/{id}/rush  3분 출동 시작. 그 뒤로는 위의 field에 ?rush=1을 붙인다
 - GET  /api/play/{id}/field/history 최근 조치 이력과 평균 조치 시간(MTTR)
-- GET  /build 공장 짓기 화면, POST /api/build 새 공장 {layout, progress}, GET·POST /api/build/{id} 상태와 놓기·철거 {ops} (build.py)
+- GET  /build 공장 짓기 화면, POST /api/build 새 공장 {layout, progress}, GET·POST /api/build/{id} 상태와 놓기·철거 {ops}, 고장 조치 {fix}, 정비 {care} (build.py)
 - GET  /league      AI 리그 실시간 화면 (순위표, 공장 그림, 참가 신청)
 - GET  /api/live    화면이 몇 초마다 읽는 현황 JSON (토큰 없음)
 - POST /api/join    이름 → 토큰 발급 (IP당 10분에 3번)
@@ -261,7 +261,9 @@ def create_app(league: League, public_url: str = "", allowed_hosts: Optional[lis
         game_id = request.path_params["game_id"]
         try:
             if request.method == "POST":
-                return JSONResponse(build.apply(game_id, (await read_json(request)).get("ops")))
+                body = await read_json(request)
+                what = next((k for k in ("fix", "care") if k in body), None)
+                return JSONResponse(build.upkeep(game_id, what, body[what]) if what else build.apply(game_id, body.get("ops")))
             return JSONResponse(build.state(game_id), headers={"Cache-Control": "no-store"})
         except KeyError:
             return JSONResponse({"error": "공장을 다시 여는 중입니다."}, status_code=404)

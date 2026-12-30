@@ -57,6 +57,28 @@ CAUSES = {
 }
 
 
+def pick_cause(rng: random.Random) -> tuple:
+    """원인 하나와 보여 줄 조치 3개. 공장 짓기(build.py)도 같이 쓴다"""
+    cause = rng.choice(list(CAUSES))
+    choices = [cause] + rng.sample([c for c in CAUSES if c != cause], 2)
+    rng.shuffle(choices)
+    return cause, choices
+
+
+def read_sensors(rng: random.Random, cause: Optional[str] = None, elapsed: float = 0.0) -> List[dict]:
+    """센서값. 원인이 없으면 평소 값이고, 방치한 시간(초)이 길수록 정상에서 멀어진다"""
+    out = []
+    for key, (label, unit, (low, high), usual) in SENSORS.items():
+        value = usual
+        if cause and key in CAUSES[cause].readings:
+            start, more = CAUSES[cause].readings[key]
+            value = start + more * min(1.0, elapsed / 60)
+        value = round(value + rng.uniform(-1, 1) * NOISE[key], 1)
+        out.append({"key": key, "label": label, "unit": unit, "value": value, "normal": [low, high],
+                    "state": "high" if value > high else "low" if value < low else "ok"})
+    return out
+
+
 @dataclass
 class Incident:
     incident_id: int
@@ -115,9 +137,7 @@ class FieldShift:
         return self.rng.uniform(*NEXT_WAIT)
 
     def _break(self, eq: str) -> None:
-        cause = self.rng.choice(list(CAUSES))
-        choices = [cause] + self.rng.sample([c for c in CAUSES if c != cause], 2)
-        self.rng.shuffle(choices)
+        cause, choices = pick_cause(self.rng)
         self._count += 1
         self.incidents[eq] = Incident(self._count, eq, cause, choices, self.now,
                                       datetime.now(timezone.utc).isoformat(timespec="seconds"))
@@ -149,16 +169,7 @@ class FieldShift:
                 "actions": [{"id": c, "text": CAUSES[c].action, "tried": c in inc.tried} for c in inc.choices] if inc else []}
 
     def _sensors(self, inc: Optional[Incident]) -> List[dict]:
-        out = []
-        for key, (label, unit, (low, high), usual) in SENSORS.items():
-            value = usual
-            if inc and key in CAUSES[inc.cause].readings:
-                start, more = CAUSES[inc.cause].readings[key]
-                value = start + more * min(1.0, (self.now - inc.started) / 60)
-            value = round(value + self.rng.uniform(-1, 1) * NOISE[key], 1)
-            out.append({"key": key, "label": label, "unit": unit, "value": value, "normal": [low, high],
-                        "state": "high" if value > high else "low" if value < low else "ok"})
-        return out
+        return read_sensors(self.rng, inc.cause, self.now - inc.started) if inc else read_sensors(self.rng)
 
     # ---------- 조치 ----------
 

@@ -7,7 +7,8 @@ export const SIZE = 2;
 const SIGN = { source: '철판', copper: '구리', ship: '출하' };
 const FLOOR = .2, BELT = .3, YAW = d => -d * Math.PI / 2;                                    // 방향 0(오른쪽)이 +x
 const COPPER = 0xc8703a, COLORS = { plate: 0xb9c7ce, part: C.teal, product: C.orange, copper: COPPER, wire: 0xe8a35c, controller: 0x6d5bd0 };
-const LAMP = { working: C.green, waiting: C.yellow, blocked: C.red, closed: C.steel };
+const LAMP = { working: C.green, waiting: C.yellow, blocked: C.red, closed: C.steel, broken: C.red, care: C.yellow };
+const smokeGeo = new T.SphereGeometry(.3, 8, 6);
 
 function buildKind(kind) {
   const g = new T.Group(); let lamp = null, spin = null;
@@ -72,6 +73,8 @@ export function createBuildWorld(canvas, { width, height, calm }) {
         if (u.kind === 'belt') { m.arrows = [-.5, .5].map(x => { const a = new T.Mesh(arrowGeo, arrowMat); a.position.set(x, .172, 0); m.g.add(a); return a; }); }
         if (SIGN[u.kind]) { const t = textPlane(SIGN[u.kind], 1.7, .55, { bg: '#2b3a42', fg: '#fff', size: 120 }); t.position.y = 2.95; m.g.add(t); m.sign = t; }
       }
+      if (u.status === 'broken' && !m.smoke) m.smoke = [0, 1, 2].map(() => { const s = new T.Mesh(smokeGeo, new T.MeshBasicMaterial({ color: 0x4a5358, transparent: true, depthWrite: false })); m.g.add(s); return s; });   // 고장 난 설비의 연기
+      if (u.status !== 'broken' && m.smoke) { for (const s of m.smoke) { m.g.remove(s); s.material.dispose(); } m.smoke = null; }
       m.dir = u.dir; m.g.rotation.y = YAW(u.dir); m.status = u.status;
       if (m.lamp && u.status) { const c = LAMP[u.status]; m.lamp.material.color.setHex(c); m.lamp.material.emissive.setHex(c); }
     }
@@ -137,6 +140,8 @@ export function createBuildWorld(canvas, { width, height, calm }) {
     for (const m of units.values()) {
       if (m.sign) m.sign.quaternion.copy(m.g.quaternion).invert().multiply(camera.quaternion);   // 표지판은 늘 카메라를 본다
       if (m.born < 1) { m.born = Math.min(1, m.born + dt * 5); m.g.scale.setScalar(.6 + .4 * m.born); }
+      if (m.smoke) m.smoke.forEach((s, i) => { const t = calm ? (i + 1) / 4 : (time * .5 + i / 3) % 1; s.position.set(Math.sin(i * 2 + t * 3) * .25, 1.6 + t * 1.8, 0); s.scale.setScalar(.6 + t); s.material.opacity = .6 * (1 - t); });
+      if (m.lamp && m.status === 'broken' && !calm) m.lamp.visible = time % .6 < .4; else if (m.lamp) m.lamp.visible = true;
       if (m.arrows) m.arrows.forEach((a, i) => { a.position.x = calm ? i - .5 : (time + i) % 2 - 1; a.visible = Math.abs(a.position.x) < .78; });
       if (m.spin && m.status === 'working' && !calm) { if (m.kind === 'press' || m.kind === 'press2') m.spin.position.y = 1.45 - Math.max(0, Math.sin(time * (m.kind === 'press' ? 5 : 11))) * .42; else if (m.kind === 'winder') m.spin.rotation.z = -time * 4; else if (m.kind === 'maker') m.spin.rotation.y = time * 1.6; else m.spin.rotation.y = Math.sin(time * 2.2) * 1.3; }
     }
