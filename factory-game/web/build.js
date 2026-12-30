@@ -1,0 +1,157 @@
+// 공장 짓기의 조작과 표시. 생산 계산과 놓을 수 있는지의 최종 판정은 서버(build.py)가 하고, 여기서는 고른 칸을 보내고 받은 상태를 보여 준다
+import { createBuildWorld, SIZE } from './build3d.js';
+import { createPlayer } from './player.js';
+import * as snd from './sound.js';
+const { sfx } = snd, $ = id => document.getElementById(id), esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => localStorage.setItem(k, JSON.stringify(v)) };
+const POLL = 500, STEP = [[1, 0], [0, 1], [-1, 0], [0, -1]], DIR_TEXT = ['오른쪽', '아래쪽', '왼쪽', '위쪽'], coarse = matchMedia('(pointer:coarse)').matches;
+
+let world, player, rules, id = null, state = null, timer = 0, sent = 0, taken = 0, offline = false, busy = false, lastAt = 0;
+let tool = null, dir = 0, drag = null, hover = null, picked = null, walking = false;
+const at = (x, y) => state?.units.find(u => u.x === x && u.y === y);
+
+function toast(text, kind = '') { const d = document.createElement('div'); d.className = kind; d.textContent = text; $('toasts').append(d); while ($('toasts').children.length > 3) $('toasts').firstChild.remove(); setTimeout(() => d.remove(), 3700); }
+async function api(path, body) {
+  const r = await fetch('/api/build' + path, body === undefined ? { cache: 'no-store' } : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({ error: '서버 응답을 읽지 못했습니다.' }));
+  if (!r.ok) throw Object.assign(new Error(j.error || '서버 오류가 났습니다.'), { status: r.status }); return j;
+}
+
+// ---------- 서버와 맞추기 ----------
+async function openPlant() {
+  const layout = store.get('fg-build', []); let s;
+  try { s = await api('', layout.length ? { layout } : {}); }
+  catch (e) { if (e.status !== 400 || !layout.length) throw e; store.set('fg-build', []); s = await api('', {}); }   // 규칙이 바뀌어 옛 배치를 쓸 수 없으면 빈 공장으로
+  id = s.id; rules = s.rules; state = null; taken = ++sent; return s;
+}
+function take(s, n) {                                                                      // 먼저 물은 것의 늦은 답은 버린다
+  if (n < taken) return; taken = n; const now = performance.now(), old = state; state = s;
+  world.setUnits(s.units); world.setItems(s.items, old ? (now - lastAt) / 1000 : .1); lastAt = now;
+  if (old) s.goals.forEach((g, i) => { if (g.done && !old.goals[i].done) { sfx.win(); toast(s.goals[i + 1] ? '목표 달성! 다음 목표가 열렸어요' : '모든 목표를 달성했어요!', 'gold'); } });
+  drawGoals(); drawMarks(); drawInfo(); drawGhost();
+}
+async function poll() {
+  clearTimeout(timer);
+  if (!busy && !document.hidden) {
+    const n = ++sent;
+    try { take(await api('/' + id), n); offline = false; }
+    catch (e) {
+      if (e.status === 404) { try { const s = await openPlant(); take(s, ++sent); toast('서버가 다시 켜져 공장을 새로 열었어요. 배치는 그대로예요'); } catch { /* 다음 차례에 다시 */ } }
+      else if (!offline) { offline = true; toast('서버와 연결이 끊겼습니다. 다시 시도하고 있어요.', 'bad'); }
+    }
+  }
+  timer = setTimeout(poll, POLL);
+}
+let queue = Promise.resolve();
+const send = ops => queue = queue.then(() => post(ops));                                    // 빠르게 연달아 놓아도 차례대로 보낸다
+async function post(ops) {
+  if (!ops.length) return false; busy = true; const n = ++sent;
+  try { const s = await api('/' + id, { ops }); take(s, Math.max(n, ++sent)); store.set('fg-build', s.units.filter(u => !rules.kinds[u.kind].fixed).map(({ kind, x, y, dir }) => ({ kind, x, y, dir }))); return true; }
+  catch (e) { sfx.bad(); toast(e.status === 404 ? '공장을 다시 여는 중이에요. 잠시 뒤 다시 놓아 주세요.' : e.status ? e.message : '서버에 연결하지 못했습니다.', 'bad'); return false; }
+  finally { busy = false; }
+}
+
+// ---------- 표시 ----------
+function drawGoals() {
+  const now = state.goals.findIndex(g => !g.done);
+  $('goal-list').innerHTML = state.goals.map((g, i) => `<li class="${g.done ? 'done' : i === now ? 'now' : 'later'}"><span>${esc(g.text)}</span><b>${g.have}/${g.need}</b></li>`).join('') + (now < 0 ? '<li class="now"><span>공장을 자유롭게 키워 보세요</span></li>' : '');
+  $('shipped').innerHTML = Object.entries(rules.items).map(([k, n]) => `<div><dt>${n} 출하</dt><dd>${state.shipped[k]}</dd><small>분당 ${state.per_minute[k]}</small></div>`).join('');
+}
+const lack = u => u.stock.filter(([, have, need]) => have < need).map(([k]) => rules.items[k]).join(', ');
+const statusText = u => u.status === 'working' ? '일하는 중' : u.status === 'blocked' ? '나갈 곳이 막힘' : `${lack(u)} 기다리는 중`;
+const marks = new Map();
+function drawMarks() {                                                                     // 멈춘 설비 위의 말풍선
+  const want = new Map(state.units.filter(u => u.stock && u.status !== 'working').map(u => [u.x + ',' + u.y, u]));
+  for (const [k, m] of marks) if (!want.has(k)) { m.d.remove(); marks.delete(k); }
+  for (const [k, u] of want) { let m = marks.get(k); if (!m) { m = { d: document.createElement('div') }; $('marks').append(m.d); marks.set(k, m); } m.u = u; m.d.className = u.status; const t = u.status === 'blocked' ? '막힘' : lack(u) + ' 필요'; if (m.d.textContent !== t) m.d.textContent = t; }
+}
+function placeMarks() { for (const m of marks.values()) { const p = world.screen(m.u.x, m.u.y); m.d.hidden = !p; if (p) m.d.style.transform = `translate(calc(${p[0].toFixed(1)}px - 50%),calc(${p[1].toFixed(1)}px - 100%))`; } }
+function drawInfo() {
+  const u = picked && at(picked.x, picked.y); if (!u) { picked = null; $('info').hidden = true; return; }
+  const k = rules.kinds[u.kind], name = n => rules.items[n]; let body = '';
+  if (u.kind === 'belt') body = `<p>${DIR_TEXT[u.dir]}으로 1초에 한 칸씩 옮깁니다.</p>`;
+  else if (u.kind === 'ship') body = '<p>들어온 물건을 모두 출하합니다. 어느 쪽에서든 넣을 수 있습니다.</p>';
+  else body = `<p>${k.needs.length ? k.needs.map(([n, c]) => `${name(n)} ${c}`).join(' + ') + ' → ' : ''}${name(k.makes)} 1, ${k.seconds}초</p>` + (u.stock ? `<p>안에 있는 재료: ${u.stock.map(([n, c]) => `${name(n)} ${c}`).join(', ')}</p><div class="bar"><i style="width:${u.progress * 100}%"></i></div>` : '') + `<p><strong>${u.stock || u.status !== 'waiting' ? statusText(u) : '준비 중'}</strong></p>`;
+  $('info').innerHTML = `<h3>${esc(k.name)}</h3>${body}`; $('info').hidden = false;
+}
+
+// ---------- 놓기와 철거 ----------
+// 컨베이어는 끌어간 길을 따라 방향이 정해진다. 설비에서 시작하면 그 옆 칸부터, 설비나 다른 컨베이어에서 끝나면 그쪽으로 이어진다
+function plan() {
+  if (!tool) return [];
+  const path = drag?.path || (hover ? [hover] : []); if (!path.length) return [];
+  if (tool === 'remove') return path.map(c => { const u = at(c.x, c.y); return { ...c, dir: 0, kind: null, ok: !!u && !rules.kinds[u.kind].fixed, op: 'remove' }; });
+  if (tool !== 'belt') { const c = path.at(-1), u = at(c.x, c.y); return [{ ...c, dir, kind: tool, ok: !u || u.kind === tool, op: 'place' }]; }
+  const out = [];
+  path.forEach((c, i) => {
+    const u = at(c.x, c.y), next = path[i + 1], prev = path[i - 1], last = path.length > 1 && !next; if (u && (u.kind !== 'belt' || last)) { if (path.length === 1) out.push({ ...c, dir, kind: 'belt', ok: u.kind === 'belt', op: 'place' }); return; }
+    const [a, b] = next ? [c, next] : prev ? [prev, c] : []; out.push({ ...c, dir: a ? STEP.findIndex(([x, y]) => x === b.x - a.x && y === b.y - a.y) : dir, kind: 'belt', ok: true, op: 'place' });
+  });
+  return out;
+}
+function drawGhost() { world.setGhost(tool ? plan() : []); }
+function extend(c) {                                                                       // 끌어간 칸까지 한 칸씩 잇는다. 되돌아오면 줄인다
+  const p = drag.path; let e = p.at(-1);
+  while (e.x !== c.x || e.y !== c.y) {
+    const dx = Math.sign(c.x - e.x), dy = Math.sign(c.y - e.y), n = Math.abs(c.x - e.x) >= Math.abs(c.y - e.y) ? { x: e.x + dx, y: e.y } : { x: e.x, y: e.y + dy };
+    const back = p.findIndex(q => q.x === n.x && q.y === n.y); if (back >= 0) p.length = back + 1;
+    else { const u = at(e.x, e.y); if (tool === 'belt' && p.length > 1 && u && u.kind !== 'belt') return; p.push(n); }   // 설비를 뚫고 지나가지 않는다
+    e = p.at(-1);
+  }
+}
+async function commit() {
+  const cells = plan(), good = cells.filter(c => c.ok); drag = null;
+  if (!good.length) { if (cells.length) { sfx.bad(); toast(tool === 'remove' ? '철거할 것이 없어요' : '여기에는 놓을 수 없어요', 'bad'); } return drawGhost(); }
+  const removed = tool === 'remove'; if (await send(good.map(({ op, kind, x, y, dir }) => op === 'remove' ? { op, x, y } : { op, kind, x, y, dir }))) removed ? sfx.off() : sfx.pick(); drawGhost();
+}
+function choose(t) { tool = tool === t ? null : t; drag = null; picked = null; snd.start(); sfx.tap(); document.querySelectorAll('[data-tool]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === tool)); document.body.classList.toggle('tool', !!tool); tip(); drawInfo(); drawGhost(); }
+function rotate() { dir = (dir + 1) % 4; $('dir-text').textContent = DIR_TEXT[dir]; sfx.tap(); drawGhost(); }
+function tip() {
+  $('btip').innerHTML = tool === 'belt' ? '바닥을 <b>끌어서</b> 잇기, <b>오른쪽 끌기</b> 시점 회전, <b>Esc</b> 그만' : tool === 'remove' ? '없앨 칸을 <b>누르거나 끌기</b>, <b>Esc</b> 그만' : tool ? '바닥을 <b>눌러</b> 놓기, <b>R</b> 돌리기, <b>Esc</b> 그만'
+    : walking ? '<b>WASD</b> 이동, <b>Shift</b> 달리기, <b>끌기</b> 시점 회전, <b>1~4</b> 도구, <b>V</b> 위에서 보기' : '<b>1~4</b> 도구 고르기, 설비를 누르면 상태 보기, <b>V</b> 걸어 다니기';
+}
+function setWalk(on) { walking = on; on ? player.start() : player.stop(); document.body.classList.toggle('field', on); $('b-view').textContent = on ? '위에서 보기' : '걸어 다니기'; $('b-view').setAttribute('aria-pressed', !on); $('b-view').blur(); store.set('fg-build-walk', on); tip(); }
+
+function bind() {
+  const canvas = $('world'); let press = null;
+  // 도구를 들었을 때의 왼쪽 버튼(손가락 하나)은 짓기에 쓰고, 나머지는 작업자의 시점 회전으로 넘긴다
+  addEventListener('pointerdown', e => {
+    if (e.target !== canvas) return; snd.start(); if (tool && drag) { e.stopPropagation(); return; }
+    if (!tool || e.button !== 0) { press = e.button === 0 ? { x: e.clientX, y: e.clientY } : null; return; }
+    e.stopPropagation(); const c = world.cellAt(e.clientX, e.clientY); if (!c || !state) return; hover = c; drag = { id: e.pointerId, path: [c] }; try { canvas.setPointerCapture(e.pointerId); } catch { /* 이미 뗀 손가락 */ } drawGhost();
+  }, true);
+  addEventListener('pointermove', e => {
+    if (e.target !== canvas && drag?.id !== e.pointerId) { if (hover && !drag) { hover = null; drawGhost(); } return; }
+    if (!tool) return; const c = world.cellAt(e.clientX, e.clientY);
+    if (drag) { if (e.pointerId !== drag.id) return; if (c) { tool === 'belt' || tool === 'remove' ? extend(c) : drag.path = [c]; drawGhost(); } return; }
+    if (e.pointerType === 'mouse' && (c?.x !== hover?.x || c?.y !== hover?.y)) { hover = c; drawGhost(); }
+  }, true);
+  addEventListener('pointerup', e => {
+    if (drag?.id === e.pointerId) { if (e.pointerType !== 'mouse') hover = null; commit(); return; }
+    if (press && e.target === canvas && !tool && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 7) { const c = world.cellAt(e.clientX, e.clientY); picked = c && at(c.x, c.y) ? c : null; if (state) drawInfo(); } press = null;
+  }, true);
+  addEventListener('pointercancel', e => { if (drag?.id === e.pointerId) { drag = null; drawGhost(); } }, true);
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  $('hotbar').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; b.blur(); b.dataset.tool ? choose(b.dataset.tool) : rotate(); });
+  $('b-view').onclick = () => { snd.start(); sfx.tap(); setWalk(!walking); };
+  $('b-clear').onclick = async () => { $('b-clear').blur(); const all = state?.units.filter(u => !rules.kinds[u.kind].fixed) || []; if (all.length && confirm('지은 것을 모두 치울까요? 되돌릴 수 없습니다.') && await send(all.map(({ x, y }) => ({ op: 'remove', x, y })))) toast('공장을 비웠어요'); };
+  $('b-sound').onclick = () => { snd.toggle(); soundIcon(); };
+  addEventListener('keydown', e => {
+    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return; const n = /^(?:Digit|Numpad)([1-4])$/.exec(e.code);
+    if (n) choose(['belt', 'press', 'assembler', 'remove'][n[1] - 1]); else if (e.code === 'KeyR') rotate(); else if (e.code === 'KeyV') setWalk(!walking);
+    else if (e.code === 'Escape') { if (drag) { drag = null; drawGhost(); } else if (tool) choose(tool); else { picked = null; drawInfo(); } }
+  });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+}
+function soundIcon() { $('b-sound').innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500z" fill="currentColor"/>${snd.isOn() ? '<path d="M15.500 9a4 4 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11"/>' : '<path d="M16 9.500l5 5M21 9.500l-5 5"/>'}</svg>`; $('b-sound').setAttribute('aria-pressed', snd.isOn()); }
+
+async function main() {
+  await Promise.race([document.fonts.load('40px Jua', '공장 출하'), new Promise(r => setTimeout(r, 2500))]).catch(() => {});
+  let first; for (;;) { try { first = await openPlant(); break; } catch (e) { toast(e.status ? e.message : '서버에 연결하지 못했습니다. 다시 시도하고 있어요.', 'bad'); await new Promise(r => setTimeout(r, 4000)); } }
+  const W = rules.width * SIZE, H = rules.height * SIZE;
+  try { world = createBuildWorld($('world'), { width: rules.width, height: rules.height, calm: matchMedia('(prefers-reduced-motion:reduce)').matches }); }
+  catch (e) { console.error(e); toast('이 브라우저에서는 3D 화면을 켤 수 없습니다. 크롬이나 엣지 최신 버전으로 열어 주세요.', 'bad'); return; }
+  player = createPlayer(world, $('world'), { joy: $('joy'), run: $('b-run'), limit: { x0: -W / 2 - 8, x1: W / 2 + 8, z0: -H / 2 - .5, z1: H / 2 + 6 }, floor: p => Math.abs(p.x) < W / 2 + 1.2 && Math.abs(p.z) < H / 2 + 1.2, spawn: [-1, H / 2 + .4] });
+  bind(); soundIcon(); world.onFrame(placeMarks); take(first, ++sent); setWalk(store.get('fg-build-walk', !coarse)); poll();
+}
+main();

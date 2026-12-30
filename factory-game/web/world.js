@@ -43,7 +43,7 @@ export const cyl = (p, r1, r2, h, c, x, y, z, n = 20) => add(p, new T.CylinderGe
 const solids = [];
 const solid = (x, z, w, d, h) => solids.push({ x0: x - w / 2, x1: x + w / 2, z0: z - d / 2, z1: z + d / 2, h });
 
-function textPlane(text, w, h, { bg = null, fg = '#2b3a42', size = 100 } = {}) {
+export function textPlane(text, w, h, { bg = null, fg = '#2b3a42', size = 100 } = {}) {
   const cv = document.createElement('canvas'), k = 256 / Math.max(w, h);
   cv.width = Math.round(w * k * 2); cv.height = Math.round(h * k * 2);
   const tex = new T.CanvasTexture(cv); tex.colorSpace = T.SRGBColorSpace; tex.anisotropy = 4;

@@ -140,3 +140,18 @@ async def test_token_in_url_works(server):
         await s.initialize()
         res = await s.call_tool("get_status", {})
         assert not res.is_error and res.structured_content["player"] == "주소 토큰"
+
+
+def test_build_mode(server):
+    url, _ = server
+    assert "공장 짓기" in httpx2.get(url + "/build").text
+    assert all(httpx2.get(url + "/static/" + f).status_code == 200 for f in ("build.js", "build3d.js", "build.css"))
+    belt = {"op": "place", "kind": "belt", "x": 1, "y": 1, "dir": 0}
+    made = httpx2.post(url + "/api/build", json={"layout": [belt]}).json()
+    where = url + "/api/build/" + made["id"]
+    assert made["rules"]["width"] == 12 and any(u["kind"] == "belt" for u in made["units"])
+    assert httpx2.post(where, json={"ops": [{**belt, "x": 2}]}).status_code == 200
+    assert len([u for u in httpx2.get(where).json()["units"] if u["kind"] == "belt"]) == 2
+    assert httpx2.post(where, json={"ops": [{**belt, "x": 99}]}).status_code == 400
+    assert httpx2.post(url + "/api/build", json={"layout": "x"}).status_code == 400
+    assert httpx2.get(url + "/api/build/none").status_code == 404
