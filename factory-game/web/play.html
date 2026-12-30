@@ -17,6 +17,14 @@
 
 <button id="b-field" class="game" aria-pressed="false">현장 모드</button>
 <button id="b-history" class="game" aria-expanded="false">조치 이력</button>
+<button id="b-rush" class="game">3분 출동</button>
+<div id="rushhud" class="game" aria-label="3분 출동 상황">
+  <div class="chip"><small>남은 시간</small><strong id="r-time">3:00</strong></div>
+  <div class="chip"><small>점수</small><strong id="r-score">0</strong></div>
+  <div class="chip"><small>연속 <b id="r-mult"></b></small><strong id="r-combo">0</strong></div>
+  <div class="chip"><small>공장 가동률</small><strong id="r-plant">95%</strong><div class="track"><i id="r-bar"></i></div></div>
+</div>
+<div id="rushbox" class="card" role="dialog" aria-modal="true" aria-label="3분 출동" hidden></div>
 <section id="historybox" class="card" aria-labelledby="hi-title" hidden><header><h3 id="hi-title">조치 이력</h3><button class="round" id="hi-close" aria-label="조치 이력 닫기">✕</button></header><div id="hi-body" aria-live="polite"></div></section>
 <p id="field-tip"><span class="keys"><b>WASD</b> 이동, <b>Shift</b> 달리기, <b>드래그</b> 시점 회전, <b>E</b> 점검, <b>H</b> 이력, <b>Esc</b> 나가기</span><span class="touch">왼쪽 원으로 이동, 화면을 밀어 시점 회전</span></p>
 <div id="alerts" hidden></div>

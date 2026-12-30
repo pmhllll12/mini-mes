@@ -87,6 +87,11 @@ def test_solo_play_over_http(server):
     assert httpx2.get(where + "/field?inspect=EQ-9").status_code == 400
     assert httpx2.post(where + "/field", json={"incident_id": 1, "action": "jam"}).status_code == 400
     assert httpx2.get(url + "/api/play/none/field").status_code == 404
+    # 3분 출동: 시작하기 전에는 거절하고, 시작하면 현장 모드와 따로 움직인다
+    assert httpx2.get(where + "/field?rush=1").status_code == 400
+    assert httpx2.post(where + "/rush", json={}).json()["rush"]["score"] == 0
+    assert httpx2.get(where + "/field?rush=1&inspect=EQ-001").json()["rush"]["left_sec"] > 170
+    assert "rush" not in httpx2.get(where + "/field").json() and httpx2.post(url + "/api/play/none/rush", json={}).status_code == 404
     # 조치 이력: 저장소 주소가 없으면 이번 판의 이력만 보여 준다
     assert httpx2.get(where + "/field/history").json() == {"saved": False, "items": [], "all": None, "play": {"count": 0, "mttr_sec": None}}
     assert httpx2.get(url + "/api/play/none/field/history").status_code == 404
