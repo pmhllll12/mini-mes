@@ -87,6 +87,9 @@ def test_solo_play_over_http(server):
     assert httpx2.get(where + "/field?inspect=EQ-9").status_code == 400
     assert httpx2.post(where + "/field", json={"incident_id": 1, "action": "jam"}).status_code == 400
     assert httpx2.get(url + "/api/play/none/field").status_code == 404
+    # 조치 이력: 저장소 주소가 없으면 이번 판의 이력만 보여 준다
+    assert httpx2.get(where + "/field/history").json() == {"saved": False, "items": [], "all": None, "play": {"count": 0, "mttr_sec": None}}
+    assert httpx2.get(url + "/api/play/none/field/history").status_code == 404
     assert httpx2.get(url + "/api/play/none").status_code == 404
 
 

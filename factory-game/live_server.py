@@ -4,6 +4,7 @@ AI 공장장 게임 실시간 서버 - 웹 화면 + MCP(Streamable HTTP) + 서�
 - GET  /            사람이 직접 하는 3D 게임 (web/play.html)
 - POST /api/play            스테이지(시드) → 새 판, GET /api/play/{id} 이어하기, POST /api/play/{id} 하루 결정
 - GET  /api/play/{id}/field 현장 모드 상태 (?inspect=설비ID면 센서값도), POST는 조치 {incident_id, action}
+- GET  /api/play/{id}/field/history 최근 조치 이력과 평균 조치 시간(MTTR)
 - GET  /league      AI 리그 실시간 화면 (순위표, 공장 그림, 참가 신청)
 - GET  /api/live    화면이 몇 초마다 읽는 현황 JSON (토큰 없음)
 - POST /api/join    이름 → 토큰 발급 (IP당 10분에 3번)
@@ -11,6 +12,7 @@ AI 공장장 게임 실시간 서버 - 웹 화면 + MCP(Streamable HTTP) + 서�
 - 서버 시계가 DAY_SECONDS마다 모든 공장을 하루씩 넘긴다 (live.League)
 
 환경 변수: FACTORY_SEED(1), DAY_SECONDS(120), STATE_FILE(logs/live/state.json), LOG_DIR(logs/live, 끝난 판 기록), PUBLIC_URL(화면의 접속 안내용), MES_PUBLIC_URL(첫 화면의 mini-mes 링크, 비우면 숨김),
+          MES_API_URL(현장 모드 조치 이력을 저장할 mini-mes API 주소, 비우면 저장하지 않음),
           ALLOWED_HOSTS(쉼표, 비우면 localhost만 — DNS 리바인딩 방지), MAX_PLAYERS(50), HOST(127.0.0.1), PORT(8090)
 실행: python factory-game/live_server.py   (pip install -r factory-game/requirements-mcp.txt)
 """
@@ -37,6 +39,8 @@ from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Respon
 from starlette.routing import Route
 
 import mcp_server
+from field import describe
+from field_store import FieldStore
 from live import League
 from session import GameError
 from solo import SoloGames
@@ -48,6 +52,8 @@ STATIC = {                                 # /static/으로 내보내는 파일�
     "player.js": "text/javascript", "field.js": "text/javascript", "sound.js": "text/javascript", "play.css": "text/css", "vendor/three.module.min.js": "text/javascript",
     "vendor/jua-korean.woff2": "font/woff2", "vendor/jua-latin.woff2": "font/woff2",
 }
+HISTORY_ITEMS = 10
+RESEND_SECONDS = 5
 MAX_BODY = 10_000                          # 결정 JSON 한 건의 최대 바이트
 logger = logging.getLogger("factory-game-live")
 
@@ -179,9 +185,10 @@ def mes_link(url: str) -> str:
 
 
 def create_app(league: League, public_url: str = "", allowed_hosts: Optional[list] = None,
-               run_clock: bool = True, mes_url: str = "") -> Starlette:
+               run_clock: bool = True, mes_url: str = "", store: Optional[FieldStore] = None) -> Starlette:
     live, limit = Live(league), JoinLimit()
-    solo, solo_limit = SoloGames(), JoinLimit(n=30)
+    store = store or FieldStore()
+    solo, solo_limit = SoloGames(store=store), JoinLimit(n=30)
     if allowed_hosts:
         security = TransportSecuritySettings(enable_dns_rebinding_protection=True, allowed_hosts=allowed_hosts,
                                              allowed_origins=[f"https://{h}" for h in allowed_hosts])
@@ -248,6 +255,21 @@ def create_app(league: League, public_url: str = "", allowed_hosts: Optional[lis
         except GameError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
 
+    async def play_field_history(request: Request) -> Response:
+        try:
+            play_id, local = solo.field_records(request.path_params["game_id"])
+        except KeyError:
+            return JSONResponse({"error": "저장된 판이 없습니다. 새로 시작해 주세요."}, status_code=404)
+        out = await anyio.to_thread.run_sync(store.history, play_id, HISTORY_ITEMS, local)
+        return JSONResponse({**out, "items": [describe(i) for i in out["items"]]}, headers={"Cache-Control": "no-store"})
+
+    async def resend() -> None:
+        """조치 이력 저장. 화면을 기다리게 하지 않으려고 따로 보내고, 실패하면 간격을 두고 다시 보낸다"""
+        while True:
+            await anyio.sleep(RESEND_SECONDS)
+            if store.pending:
+                await anyio.to_thread.run_sync(store.flush)
+
     async def api_live(request: Request) -> Response:
         return JSONResponse({**league.snapshot(), "mcp_url": (public_url or str(request.base_url).rstrip("/")) + "/mcp"})
 
@@ -268,6 +290,7 @@ def create_app(league: League, public_url: str = "", allowed_hosts: Optional[lis
         async with manager.run(), anyio.create_task_group() as tg:
             if run_clock:
                 tg.start_soon(live.clock)
+            tg.start_soon(resend)
             yield
             tg.cancel_scope.cancel()
 
@@ -276,6 +299,7 @@ def create_app(league: League, public_url: str = "", allowed_hosts: Optional[lis
         Route("/api/play", play_new, methods=["POST"]),
         Route("/api/play/{game_id}", play_game, methods=["GET", "POST"]),
         Route("/api/play/{game_id}/field", play_field, methods=["GET", "POST"]),
+        Route("/api/play/{game_id}/field/history", play_field_history),
         Route("/api/live", api_live), Route("/api/join", api_join, methods=["POST"]),
         Route("/mcp", StreamableHTTPASGIApp(manager)),
     ], lifespan=lifespan)
@@ -290,7 +314,8 @@ def main() -> None:
                     state_file=Path(env("STATE_FILE", str(HERE / "logs" / "live" / "state.json"))),
                     log_dir=Path(env("LOG_DIR", str(HERE / "logs" / "live"))), max_players=int(env("MAX_PLAYERS", "50")))
     hosts = [h.strip() for h in env("ALLOWED_HOSTS", "").split(",") if h.strip()]
-    app = create_app(league, env("PUBLIC_URL", ""), hosts, mes_url=env("MES_PUBLIC_URL", ""))
+    app = create_app(league, env("PUBLIC_URL", ""), hosts, mes_url=env("MES_PUBLIC_URL", ""),
+                     store=FieldStore(env("MES_API_URL", "")))
     uvicorn.run(app, host=env("HOST", "127.0.0.1"), port=int(env("PORT", "8090")), log_level="info")
 
 

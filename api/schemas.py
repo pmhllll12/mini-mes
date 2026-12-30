@@ -1,6 +1,6 @@
 from datetime import date, datetime
-from typing import Any, Dict, List, Literal, Optional
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Annotated, Any, Dict, List, Literal, Optional
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 
 class ProductionLogIn(BaseModel):
@@ -261,6 +261,42 @@ class RagSearchOut(BaseModel):
     query: str
     indexed_chunks: int = Field(description="이 모델로 임베딩된 조각 수 (0이면 적재 안 됨)")
     results: List[RagSearchHit]
+
+
+FieldKey = Annotated[str, Field(pattern="^[a-z_]{1,20}$")]
+
+
+class FieldIncidentIn(BaseModel):
+    """게임 현장 모드에서 조치를 끝낸 이상 1건. 원인·조치는 factory-game/field.py CAUSES의 키"""
+    play_id: str = Field(pattern="^[0-9a-f]{32}$")
+    incident_no: int = Field(ge=1, le=1_000_000)
+    equipment_id: str
+    started_at: AwareDatetime
+    cause: FieldKey
+    actions: List[FieldKey] = Field(min_length=1, max_length=10)
+    duration_sec: float = Field(ge=0, le=1_000_000)
+    result: Literal["first_try", "retried"]
+    availability: float = Field(ge=0, le=100)
+    quality: float = Field(ge=0, le=100)
+
+
+class FieldIncidentOut(FieldIncidentIn):
+    model_config = ConfigDict(from_attributes=True)
+
+    incident_id: int
+    created_at: datetime
+
+
+class MttrOut(BaseModel):
+    """평균 조치 시간. 이력이 없으면 mttr_sec은 null"""
+    count: int
+    mttr_sec: Optional[float]
+
+
+class FieldHistoryOut(BaseModel):
+    items: List[FieldIncidentOut]
+    play: Optional[MttrOut]
+    all: MttrOut
 
 
 class MaintenanceRecommendationOut(BaseModel):

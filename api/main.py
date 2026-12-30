@@ -24,6 +24,7 @@ from oee import calculate_oee
 from quality import calculate_defect_summary
 from anomaly import DRIFT_ALARM_CSV_COLUMNS, list_drift_alarms, summarize_anomalies
 import machining_quality_query as mqq
+import field_incidents
 import inspection as insp
 import maintenance as maint
 import maintenance_notify
@@ -288,6 +289,26 @@ def get_drift_alarms(
         media_type="text/csv",
         headers={"Content-Disposition": f"attachment; filename=drift_alarms_{start.date()}_{end.date()}.csv"},
     )
+
+
+# ---------- 게임 현장 모드의 조치 이력 (가상 이벤트, 실제 설비 통계와 섞지 않는다) ----------
+
+@app.post("/field-incidents", response_model=schemas.FieldIncidentOut, status_code=201)
+def create_field_incident(payload: schemas.FieldIncidentIn, db: Session = Depends(get_db)):
+    """게임 서버가 클러스터 안에서 부른다 (공개 주소의 POST는 basic-auth). 같은 이상을 다시 보내면 처음 저장한 것을 돌려준다"""
+    if not db.query(models.Equipment).filter_by(equipment_id=payload.equipment_id).first():
+        raise HTTPException(status_code=404, detail="unknown equipment_id")
+    return field_incidents.save(db, payload.model_dump())
+
+
+@app.get("/field-incidents", response_model=schemas.FieldHistoryOut)
+def get_field_incidents(
+    play_id: Optional[str] = Query(None, pattern="^[0-9a-f]{32}$", description="비우면 목록 없이 전체 평균만"),
+    limit: int = Query(10, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    """한 판의 최근 조치 이력과 평균 조치 시간(MTTR). all은 모든 판의 평균"""
+    return field_incidents.history(db, play_id, limit)
 
 
 # ---------- 정비 추천 (규칙이 추천, 사람이 승인/거절) ----------

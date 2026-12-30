@@ -7,6 +7,7 @@
 - 온도·진동·전류와 원인은 모두 가상 값이다
 """
 import random
+import secrets
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -73,6 +74,7 @@ class FieldShift:
 
     def __init__(self, rng: Optional[random.Random] = None, clock=time.monotonic):
         self.rng, self._clock = rng or random.Random(), clock
+        self.play_id = secrets.token_hex(16)               # 이력용 번호. 게임 접속용 ID는 저장하지 않는다
         self.now, self._last = 0.0, None
         self.levels = {eq: dict(BASE) for eq in EQUIPMENT_IDS}
         self.incidents: Dict[str, Incident] = {}
@@ -170,10 +172,19 @@ class FieldShift:
                     "message": f"조치했지만 센서값이 그대로입니다. 가동률이 {WRONG_PENALTY:g}%p 떨어졌습니다."}
         del self.incidents[eq]
         cause = CAUSES[inc.cause]
-        record = {"incident_id": inc.incident_id, "equipment_id": eq, "started_at": inc.started_at, "cause": inc.cause,
+        record = {"play_id": self.play_id, "incident_no": inc.incident_id, "equipment_id": eq, "started_at": inc.started_at, "cause": inc.cause,
                   "actions": list(inc.tried), "duration_sec": round(self.now - inc.started, 1),
-                  "first_try": len(inc.tried) == 1, "availability": round(level["availability"], 1),
+                  "result": "first_try" if len(inc.tried) == 1 else "retried", "availability": round(level["availability"], 1),
                   "quality": round(level["quality"], 1)}
         self.history.append(record)
         return {"correct": True, "equipment_id": eq, "cause": cause.name, "message": cause.why,
                 "duration_sec": record["duration_sec"], "attempts": len(inc.tried)}
+
+
+def describe(item: dict) -> dict:
+    """이력 1건을 화면에 보여 줄 말로 바꾼다"""
+    def text(key: str, what: str) -> str:
+        return getattr(CAUSES[key], what) if key in CAUSES else key      # 나중에 원인 목록이 바뀌어도 옛 이력을 볼 수 있게
+    return {"incident_no": item["incident_no"], "equipment_id": item["equipment_id"], "started_at": item["started_at"],
+            "cause": text(item["cause"], "name"), "actions": [text(a, "action") for a in item["actions"]],
+            "duration_sec": item["duration_sec"], "result": item["result"]}

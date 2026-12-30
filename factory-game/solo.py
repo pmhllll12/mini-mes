@@ -13,6 +13,7 @@ from functools import lru_cache
 from typing import Dict, Optional
 
 from field import FieldShift
+from field_store import FieldStore
 from play import play
 from session import DEV_SEEDS, GameError, GameSession
 from strategies import STRATEGIES
@@ -28,8 +29,8 @@ def rival_run(seed: int) -> tuple:
 
 
 class SoloGames:
-    def __init__(self, max_games: int = 300, clock=time.monotonic):
-        self.max_games, self.clock = max_games, clock
+    def __init__(self, max_games: int = 300, clock=time.monotonic, store: Optional[FieldStore] = None):
+        self.max_games, self.clock, self.store = max_games, clock, store or FieldStore()
         self.games: "OrderedDict[str, GameSession]" = OrderedDict()
         self.shifts: Dict[str, FieldShift] = {}
 
@@ -83,7 +84,15 @@ class SoloGames:
     def field_act(self, game_id: str, incident_id, action) -> dict:
         shift, down = self._shift(game_id)
         result = shift.act(incident_id, action)
+        if result["correct"]:
+            self.store.add(shift.history[-1])
         return {**shift.state(down), "result": result, "inspection": shift.inspect(result["equipment_id"], down)}
+
+    def field_records(self, game_id: str) -> tuple:
+        """이력을 찾을 번호와 이번 판의 이력 (메모리)"""
+        self._get(game_id)
+        shift = self.shifts.setdefault(game_id, FieldShift(clock=self.clock))
+        return shift.play_id, list(shift.history)
 
     @staticmethod
     def _rival_cash(s: GameSession) -> list:

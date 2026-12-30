@@ -88,7 +88,7 @@ def test_right_action_fixes_and_records(clock):
     assert out["correct"] and out["cause"] == CAUSES[inc.cause].name and out["duration_sec"] == 12
     assert shift.state()["equipment"][inc.equipment_id]["incident"] is None
     [record] = shift.history
-    assert record["first_try"] and record["actions"] == [inc.cause] and record["equipment_id"] == inc.equipment_id
+    assert record["result"] == "first_try" and record["actions"] == [inc.cause] and record["equipment_id"] == inc.equipment_id
     with pytest.raises(GameError):
         shift.act(inc.incident_id, inc.cause)
     view = shift.inspect(inc.equipment_id)
@@ -104,7 +104,7 @@ def test_wrong_action_costs_and_cannot_be_repeated(clock):
     assert shift.levels[inc.equipment_id]["availability"] == BASE["availability"] - WRONG_PENALTY
     with pytest.raises(GameError):
         shift.act(inc.incident_id, wrong)
-    assert shift.act(inc.incident_id, inc.cause)["attempts"] == 2 and not shift.history[0]["first_try"]
+    assert shift.act(inc.incident_id, inc.cause)["attempts"] == 2 and shift.history[0]["result"] == "retried"
 
 
 def test_act_needs_inspection_and_valid_input(clock):

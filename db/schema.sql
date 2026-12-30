@@ -123,6 +123,24 @@ CREATE TABLE IF NOT EXISTS daily_report (
     PRIMARY KEY (report_date, equipment_id)
 );
 
+-- 게임(factory-game) 현장 모드의 조치 이력. 가상 이벤트라 실제 설비 통계(OEE·이상탐지·정비 추천)는 이 테이블을 읽지 않는다
+-- 조치를 끝낸 이상 1건 = 1행. duration_sec은 현장 모드가 켜져 있던 시간만 센 값 (created_at - started_at과 다를 수 있음)
+CREATE TABLE IF NOT EXISTS field_incident (
+    incident_id     BIGSERIAL PRIMARY KEY,
+    play_id         VARCHAR(32) NOT NULL,               -- 게임 한 판 (이력용 무작위 값, 게임 접속용 ID가 아님)
+    incident_no     INTEGER NOT NULL,                   -- 그 판에서 몇 번째 이상인지
+    equipment_id    VARCHAR(20) NOT NULL REFERENCES equipment(equipment_id),
+    started_at      TIMESTAMPTZ NOT NULL,
+    cause           VARCHAR(20) NOT NULL,               -- factory-game/field.py CAUSES의 키
+    actions         JSONB NOT NULL,                     -- 시도한 조치 (순서대로, 마지막이 정답)
+    duration_sec    NUMERIC(10,1) NOT NULL CHECK (duration_sec >= 0),
+    result          VARCHAR(10) NOT NULL CHECK (result IN ('first_try', 'retried')),   -- 한 번에 해결 / 틀린 뒤 해결
+    availability    NUMERIC(5,1) NOT NULL,              -- 해결한 순간의 가동률·품질 (%)
+    quality         NUMERIC(5,1) NOT NULL,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (play_id, incident_no)                       -- 게임이 다시 보내도 한 번만 저장
+);
+
 -- 정밀가공 품질보증 데이터셋(KAMP, 2022-08-23~25 가공 1,085건). 기존 설비 테이블과 연결하지 않는 별도 도메인
 -- 적재: api/load_machining_quality.py (원본 CSV는 커밋하지 않음 - README "사용 데이터")
 -- 센서 값은 단위 미상(설비 원시값)이라 _raw. 원본 컬럼명 대응은 api/machining_quality.py

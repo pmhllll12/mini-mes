@@ -10,7 +10,7 @@ const ARROW = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 18-8
 
 export function createField(world, player, { api, toast, onLost }) {
   let id = null, state = null, timer = 0, offline = false, sending = false, beepAt = 0, hintAt = 0;
-  let open = null, view = null, note = null, near = null, shown = '';                      // open: 점검 중인 설비 번호, note: 마지막 조치 결과
+  let open = null, view = null, note = null, near = null, shown = '', asked = 0;                      // open: 점검 중인 설비 번호, note: 마지막 조치 결과
 
   const incident = i => state?.equipment[EQ[i]].incident;
   function take(next) {                                                                    // 늦게 도착한 옛 응답은 버린다
@@ -24,8 +24,8 @@ export function createField(world, player, { api, toast, onLost }) {
     drawAlerts(); drawPanel(); return true;
   }
   async function poll() {
-    clearTimeout(timer); const mine = id, asked = open; if (!mine) return;
-    try { const s = await api(`/${mine}/field${asked === null ? '' : '?inspect=' + EQ[asked]}`); if (id !== mine) return; offline = false; take(s); }
+    clearTimeout(timer); const mine = id, eq = open; if (!mine) return;
+    try { const s = await api(`/${mine}/field${eq === null ? '' : '?inspect=' + EQ[eq]}`); if (id !== mine) return; offline = false; take(s); }
     catch (e) {
       if (id !== mine) return; if (e.status === 404) return onLost(e.message);
       if (e.status && asked !== null && open === asked) { closePanel(); toast(e.message, 'bad'); } else if (!offline) { offline = true; toast(e.status ? e.message : '서버와 연결이 끊겼습니다. 다시 시도하고 있어요.', 'bad'); }
@@ -54,7 +54,7 @@ export function createField(world, player, { api, toast, onLost }) {
     $('i-acts').innerHTML = view.actions.map((a, k) => `<button data-act="${esc(a.id)}" ${a.tried || sending ? 'disabled' : ''}><b>${k + 1}</b>${esc(a.text)}</button>`).join('');
   }
   async function openPanel(i) {
-    if (open === i) return; open = i; view = note = null; shown = ''; sfx.tap(); $('i-title').textContent = `${name(i)} 점검`; $('i-meters').innerHTML = $('i-acts').innerHTML = ''; $('i-note').className = ''; $('i-note').textContent = '센서값을 읽고 있어요.';
+    if (open === i) return; closeHistory(); open = i; view = note = null; shown = ''; sfx.tap(); $('i-title').textContent = `${name(i)} 점검`; $('i-meters').innerHTML = $('i-acts').innerHTML = ''; $('i-note').className = ''; $('i-note').textContent = '센서값을 읽고 있어요.';
     $('inspectbox').hidden = false; await poll();
   }
   function tooFar() {                                                                      // E를 눌렀는데 점검할 수 없으면 까닭을 알려 준다
@@ -76,16 +76,35 @@ export function createField(world, player, { api, toast, onLost }) {
     finally { sending = false; if (id === mine) { drawPanel(); poll(); } }
   }
 
+  // ---------- 조치 이력 ----------
+  const mttr = (label, m) => `<div><span>${label}</span><strong>${m?.count ? clockText(m.mttr_sec) : '-'}</strong><small>${m ? m.count + '건' : '불러오지 못함'}</small></div>`;
+  const when = t => new Date(t).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false });
+  function drawHistory(h) {
+    $('hi-body').innerHTML = `<h4>평균 조치 시간(MTTR)</h4><div class="mttr">${mttr('이번 판', h.play)}${mttr('전체 플레이어', h.all)}</div>`
+      + (h.saved ? '' : '<p class="unsaved">저장소에 연결하지 못해 이번 판의 이력만 보여 줍니다.</p>')
+      + (h.items.length ? `<h4>이번 판의 최근 조치</h4><ol>${h.items.map(r => `<li class="${r.result === 'first_try' ? 'good' : 'retry'}"><b>${name(EQ.indexOf(r.equipment_id))}</b><strong>${esc(r.cause)}</strong><em>${clockText(r.duration_sec)}</em><small>${when(r.started_at)} 발생, ${r.result === 'first_try' ? '한 번에 해결' : r.actions.length + '번째에 해결'}</small><small>${r.actions.map(esc).join(' → ')}</small></li>`).join('')}</ol>`
+        : '<p>아직 조치한 이상이 없습니다. 이상을 해결하면 여기에 쌓입니다.</p>');
+  }
+  function closeHistory() { if ($('historybox').hidden) return false; $('historybox').hidden = true; $('b-history').setAttribute('aria-expanded', false); return true; }
+  async function toggleHistory() {
+    $('b-history').blur(); if (closeHistory()) return; closePanel(); sfx.tap(); const mine = id, ask = ++asked;
+    $('historybox').hidden = false; $('b-history').setAttribute('aria-expanded', true); $('hi-body').innerHTML = '<p>이력을 불러오고 있어요.</p>';
+    try { const h = await api(`/${mine}/field/history`); if (id === mine && ask === asked) drawHistory(h); }
+    catch (e) { if (id !== mine || ask !== asked) return; if (e.status === 404) return onLost(e.message); $('hi-body').innerHTML = '<p>이력을 불러오지 못했습니다. 닫았다가 다시 열어 주세요.</p>'; }
+  }
+
+  $('b-history').onclick = toggleHistory; $('hi-close').onclick = closeHistory;
   $('i-acts').addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b) act(b.dataset.act); });
   $('i-close').onclick = closePanel; $('b-inspect').onclick = () => { $('b-inspect').blur(); if (near !== null) openPanel(near); };
   addEventListener('keydown', e => { if (!id || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.code === 'KeyE') { e.preventDefault(); if (open !== null) closePanel(); else if (near !== null) openPanel(near); else tooFar(); }
+    else if (e.code === 'KeyH') { e.preventDefault(); toggleHistory(); }
     else if (/^(Digit|Numpad)[123]$/.test(e.code) && open !== null) { const a = view?.actions[Number(e.code.at(-1)) - 1]; if (a) act(a.id); } });
 
   return {
-    closePanel,
+    closePanel: () => closePanel() || closeHistory(),
     start(game) { id = game; state = null; beepAt = 0; offline = false; $('alerts').hidden = false; poll(); },
-    stop() { id = null; clearTimeout(timer); closePanel(); near = null; state = null; sending = false; $('alerts').hidden = $('b-inspect').hidden = true; rows.forEach(r => { r.d.hidden = true; }); EQ.forEach((_, i) => world.setAlert(i, false)); },
+    stop() { id = null; clearTimeout(timer); closePanel(); closeHistory(); near = null; state = null; sending = false; $('alerts').hidden = $('b-inspect').hidden = true; rows.forEach(r => { r.d.hidden = true; }); EQ.forEach((_, i) => world.setAlert(i, false)); },
     frame() {                                                                              // 화면을 그릴 때마다: 화살표, 점검 안내, 경보음
       if (!id) return; const p = player.position;
       rows.forEach((r, i) => { if (!r.d.hidden) r.arrow.style.transform = `rotate(${player.heading(...world.machineAt(i)).toFixed(3)}rad)`; });

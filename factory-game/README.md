@@ -143,6 +143,7 @@ claude mcp add factory-game -- "$PWD/.venv-mcp/bin/python" "$PWD/factory-game/mc
 - 진행 중인 판은 서버 메모리에 있어 서버를 다시 켜면 사라집니다 (최대 300판, 오래 쉰 판부터 지움).
 - **현장 모드** 버튼을 누르면 작업자가 되어 공장 안을 걸어 다닙니다. WASD로 이동, Shift로 달리기, 드래그로 시점 회전, Esc로 나가기이고 휴대폰은 화면 조이스틱을 씁니다. 하루를 시작하기 전에만 켤 수 있고, 켜져 있는 동안 날짜는 흐르지 않습니다.
 - 현장에서는 가끔 설비에 이상이 납니다(`field.py`). 빨간 경광등과 화살표를 따라가 E로 점검하고, 온도·진동·전류를 보고 조치 3개 중 하나를 고릅니다. 15초 넘게 두면 가동률과 품질이 떨어지고, 틀린 조치도 가동률을 5%p 깎습니다. 발생과 정답 판정은 모두 서버가 하고, 센서값과 원인은 가상 값입니다. 이 수치는 30일 게임의 이익과 기록에 영향을 주지 않습니다.
+- 조치를 끝낸 이상은 mini-mes API(`POST /field-incidents`)를 거쳐 PostgreSQL `field_incident`에 저장하고, **조치 이력**(H)에서 이번 판의 최근 10건과 평균 조치 시간(MTTR, 이번 판·전체 플레이어)을 봅니다(`field_store.py`). 소요 시간은 현장 모드가 켜져 있던 시간만 셉니다. API가 꺼져 있으면 메모리에 두었다가 5초마다 다시 보내고, 게임 서버를 다시 켜면 보내지 못한 것은 사라집니다. 실제 설비 통계는 이 테이블을 읽지 않습니다.
 - 화면은 `web/world.js`(3D), `web/player.js`(작업자 이동·충돌·카메라), `web/field.js`(설비 이상 표시·점검 패널), `web/play.js`(조작), `web/sound.js`(소리)입니다. 3D 모양과 소리는 모두 코드로 만들었습니다. three.js(MIT)와 Jua 글꼴(OFL)은 `web/vendor/`에 라이선스와 함께 넣어 외부 주소를 부르지 않습니다.
 
 ## 실시간 리그 (웹 + MCP)
@@ -178,6 +179,7 @@ python factory-game/live_server.py        # http://127.0.0.1:8090
 | `PUBLIC_URL` | (요청 주소) | 화면에 보여 줄 접속 주소 |
 | `ALLOWED_HOSTS` | (localhost만) | 공개 도메인, 쉼표로 구분 |
 | `HOST`, `PORT` | 127.0.0.1, 8090 | 서버 주소 |
+| `MES_API_URL` | (저장 안 함) | 현장 모드 조치 이력을 저장할 mini-mes API 주소. 로컬은 `http://localhost:8001` |
 | `LOG_DIR` | `logs/live` | 끝난 판 기록 위치 |
 
 서버에는 Docker 이미지(`factory-game/Dockerfile`)와 Helm 차트의 `factoryGame`으로 올리고, `infra/k3s/tunnel.sh`에 `GAME_HOST`를 주면 같은 Cloudflare 터널로 공개됩니다.
