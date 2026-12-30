@@ -51,6 +51,8 @@ Docker Compose → K3s/Helm → Terraform → CI/CD 순으로 인프라를 단�
 | POST | `/reports/daily?date=` | 일일 리포트 생성·저장 (KST 하루, 생략 시 어제, 끝난 날짜만, 같은 날짜는 덮어씀). Helm CronJob이 매일 00:10 KST 호출 |
 | GET | `/reports/daily?equipment_ids=&start_date=&end_date=&format=json\|csv` | 저장된 일일 리포트 조회 (기본 최근 7일): 설비별 가동률·양품률·OEE, 생산·불량 수량, 최다 불량 유형(건수·수량), 급변 이상 건수, 열화 경보 횟수·시간 |
 | GET | `/drift-alarms?equipment_ids=&hours=&format=json\|csv` | 기간과 겹치는 열화 경보 이력 (시작·해제 시각, 진행 중 여부, 지속 시간, 시작 점수), `format=csv`면 바로 내려받기 |
+| POST | `/field-incidents` | 게임 현장 모드의 조치 이력 저장 (게임 서버가 호출, 다시 보내도 한 번만 저장) |
+| GET | `/field-incidents?play_id=&limit=` | 한 판의 조치 이력과 평균 조치 시간(MTTR). 가상 이벤트라 설비 통계와 분리 |
 | POST | `/maintenance-recommendations/generate` | 열화 경보가 반복된 설비(기본 6시간에 5건 이상, 설비당 24시간에 1번)의 정비 추천 생성. 판단은 규칙만 사용, 이유 문장은 LLM이 작성(실패하면 고정 문장) |
 | GET | `/maintenance-recommendations?equipment_ids=&status=&days=&format=json\|csv` | 정비 추천과 근거 수치·처리 이력 |
 | POST | `/maintenance-recommendations/{id}/approve`, `/reject`, `/complete` | 사람이 승인·거절(사유 필수)·정비 완료 처리. 이미 처리된 추천이면 409. 48시간 동안 처리하지 않으면 자동 만료. Helm CronJob이 매시 5분에 생성 API 호출. 새 추천과 만료 12시간 전 미처리 추천은 Discord로 한 번씩 알림(`DISCORD_WEBHOOK_URL`이 있을 때) |

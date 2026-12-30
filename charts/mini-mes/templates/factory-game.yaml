@@ -1,5 +1,5 @@
 {{- if .Values.factoryGame.enabled }}
-# AI 공장장 게임 실시간 리그 (factory-game/live_server.py). mini-mes DB·API와 연결하지 않는 독립 서비스
+# AI 공장장 게임 실시간 리그 (factory-game/live_server.py). DB에 직접 연결하지 않고 현장 모드의 조치 이력만 api로 보낸다 (api가 꺼져 있어도 게임은 돌아감)
 # 상태(참가자·결정 목록)는 PVC의 /data/state.json. 한 프로세스가 서버 시계를 돌리므로 replicas 1 + Recreate
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -59,6 +59,8 @@ spec:
             - name: MES_PUBLIC_URL       # 게임 첫 화면의 mini-mes 링크
               value: "https://{{ .Values.ingress.host }}/"
             {{- end }}
+            - name: MES_API_URL          # 현장 모드 조치 이력 저장 (클러스터 안 주소)
+              value: "http://{{ include "mini-mes.fullname" . }}-api:{{ .Values.api.service.port }}"
             # MCP 요청의 Host 헤더 허용 목록 (DNS 리바인딩 방지). 비우면 localhost만 통과
             - name: ALLOWED_HOSTS
               value: {{ .Values.factoryGame.allowedHosts | quote }}

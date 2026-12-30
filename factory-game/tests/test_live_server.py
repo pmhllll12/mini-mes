@@ -1,4 +1,5 @@
 """실시간 서버를 실제 포트로 띄워 웹 API와 MCP(Streamable HTTP)를 확인한다. mcp가 없으면 건너뛴다."""
+import re
 import socket
 import threading
 import time
@@ -61,6 +62,14 @@ def test_solo_play_over_http(server):
     assert "__MES_LINK__" not in httpx2.get(url + "/").text
     assert "play.js" in httpx2.get(url + "/").text
     assert httpx2.get(url + "/static/vendor/three.module.min.js").status_code == 200
+    page = httpx2.get(url + "/").text
+    assert 'id="b-field"' in page
+    # play.js가 import하는 파일은 모두 공개 목록(STATIC)에 있어야 한다. 하나라도 빠지면 게임 전체가 켜지지 않는다
+    for name in ("play.js", "world.js", "player.js", "field.js"):
+        source = httpx2.get(f"{url}/static/{name}")
+        assert source.status_code == 200
+        for other in re.findall(r"from '\./([^']+)'", source.text):
+            assert httpx2.get(f"{url}/static/{other}").status_code == 200, other
     assert httpx2.get(url + "/static/live.html").status_code == 404
     assert httpx2.get(url + "/static/..%2Fengine.py").status_code == 404
     assert httpx2.post(url + "/api/play", json={"stage": 1001}).status_code == 400
@@ -73,6 +82,14 @@ def test_solo_play_over_http(server):
     ok = httpx2.post(where, json={"production": {"EQ-001": 50}}).json()
     assert ok["today"]["day"] == 2 and len(ok["rival_cash"]) == 1
     assert len(httpx2.get(where).json()["history"]) == 1
+    seen = httpx2.get(where + "/field?inspect=EQ-001").json()
+    assert set(seen["equipment"]) == {"EQ-001", "EQ-002", "EQ-003"} and len(seen["inspection"]["sensors"]) == 3
+    assert httpx2.get(where + "/field?inspect=EQ-9").status_code == 400
+    assert httpx2.post(where + "/field", json={"incident_id": 1, "action": "jam"}).status_code == 400
+    assert httpx2.get(url + "/api/play/none/field").status_code == 404
+    # 조치 이력: 저장소 주소가 없으면 이번 판의 이력만 보여 준다
+    assert httpx2.get(where + "/field/history").json() == {"saved": False, "items": [], "all": None, "play": {"count": 0, "mttr_sec": None}}
+    assert httpx2.get(url + "/api/play/none/field/history").status_code == 404
     assert httpx2.get(url + "/api/play/none").status_code == 404
 
 

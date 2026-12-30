@@ -1,5 +1,7 @@
 // 사람이 하는 게임의 화면과 조작. 규칙 계산은 전부 서버(engine.py)가 하고, 여기서는 결정을 모아 보내고 결과를 보여 준다.
 import { createWorld, EQ } from './world.js';
+import { createPlayer } from './player.js';
+import { createField } from './field.js';
 import * as snd from './sound.js';
 const { sfx } = snd;
 const $ = id => document.getElementById(id), esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -7,7 +9,7 @@ const num = n => Math.round(n).toLocaleString('ko-KR'), man = n => num(n / 1e4) 
 const STAGES = 30, calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
 const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => localStorage.setItem(k, JSON.stringify(v)) };
 
-let world, G = null, plan = null, busy = false, stage = clamp(store.get('fg-stage', 1)), coachStep = -1, reportNext = null;
+let world, player, field, G = null, plan = null, busy = false, stage = clamp(store.get('fg-stage', 1)), coachStep = -1, reportNext = null;
 function clamp(n) { return Math.min(STAGES, Math.max(1, Number(n) || 1)); }
 
 async function api(path, body) {
@@ -26,7 +28,7 @@ function drawTitle() {
   const save = store.get('fg-save', null); $('resume').hidden = !save; $('start').classList.toggle('alt', !!save); $('start').textContent = save ? '새로 시작하기' : '시작하기';
   if (save) $('resume').textContent = `공장 ${save.seed}, ${save.day}일차 이어하기`;
 }
-function showTitle() { G = null; document.body.className = 'on-title'; $('end').hidden = $('report').hidden = true; $('labels').innerHTML = ''; labels.length = 0; world.focus(null); world.setOrbit(true); layout(); drawTitle(); }
+function showTitle() { setField(false); G = null; document.body.className = 'on-title'; $('end').hidden = $('report').hidden = true; $('labels').innerHTML = ''; labels.length = 0; world.focus(null); world.setOrbit(true); layout(); drawTitle(); }
 async function begin(load) {
   if (busy) return; busy = true; snd.start(); sfx.go();
   try { enter(await load()); } catch (e) { if (e.status === 404) store.set('fg-save', null); toast(e.status ? e.message : '서버에 연결하지 못했습니다.', 'bad'); drawTitle(); } finally { busy = false; }
@@ -168,15 +170,24 @@ function coach() {
 }
 function endCoach() { if (coachStep >= 0) store.set('fg-coach', true); coachStep = -1; coach(); }
 
+// ---------- 현장 모드 ----------
+// 하루를 시작하기 전에만 켤 수 있다. 켜져 있는 동안 날짜는 흐르지 않고 결정 패널은 숨는다
+function setField(on) {
+  if (player.active === on || (on && (!G || busy || G.done))) return;
+  if (on) { selected = null; world.focus(null); mark(); player.start(); field.start(G.id); } else { field.stop(); player.stop(); }
+  document.body.classList.toggle('field', on); $('b-field').textContent = on ? '현장 나가기' : '현장 모드'; $('b-field').setAttribute('aria-pressed', on); $('b-field').blur(); layout();
+}
+
 // ---------- 화면 배치 ----------
 function layout() {
-  const small = innerWidth <= 760, title = document.body.classList.contains('on-title'), open = !title && !document.body.classList.contains('busy');
+  const small = innerWidth <= 760, title = document.body.classList.contains('on-title'), field = document.body.classList.contains('field'), open = !title && !field && !document.body.classList.contains('busy');
   const px = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--panel'), 10);
+  if (field) return world.setInset({ left: 0, right: 0, bottom: 0, top: 0 });
   world.setInset(small ? { left: 0, right: 0, bottom: title ? innerHeight * .5 : open ? innerHeight * .52 : 0, top: title ? 0 : 70 } : { left: title ? Math.min(innerWidth * .36, 520) : 0, right: title ? 0 : open || !$('report').hidden ? px + 14 : 0, bottom: 0, top: 0 });
 }
 const labels = [];
 function drawLabels() {
-  if (!G || !G.today || document.body.classList.contains('busy')) { if (labels.length) { $('labels').innerHTML = ''; labels.length = 0; } return; }
+  if (!G || !G.today || player.active || document.body.classList.contains('busy')) { if (labels.length) { $('labels').innerHTML = ''; labels.length = 0; } return; }
   if (!labels.length) EQ.forEach(() => { const d = document.createElement('div'); $('labels').append(d); labels.push(d); });
   EQ.forEach((id, i) => { const e = T().equipment[id], [x, y] = world.machinePos(i), text = (innerWidth <= 760 ? '' : `${i + 1}호기 `) + (!e.available ? '수리 중' : plan.fix.has(id) ? '정비 예약' : e.wear_alarm ? '위험!' : plan.qty[id] ? plan.qty[id] + '개' : '쉼');
     const cls = 'lab' + (!e.available ? ' dead' : e.wear_alarm || plan.fix.has(id) ? ' hot' : ''); if (labels[i].textContent !== text) labels[i].textContent = text; if (labels[i].className !== cls) labels[i].className = cls; labels[i].style.transform = `translate(calc(${x.toFixed(1)}px - 50%),${y.toFixed(1)}px)`; });
@@ -186,11 +197,13 @@ function soundIcon() { $('b-sound').innerHTML = `<svg viewBox="0 0 24 24" fill="
 async function main() {
   await Promise.race([Promise.all([document.fonts.load('40px Jua', '공장'), document.fonts.load('40px Jua', 'AI 1')]), new Promise(r => setTimeout(r, 2500))]).catch(() => {});
   try { world = createWorld($('world'), { calm }); } catch (e) { console.error(e); $('title').innerHTML = '<h1>AI 공장장</h1><p class="lead">이 브라우저에서는 3D 화면을 켤 수 없습니다. 크롬이나 엣지 최신 버전으로 열어 주세요.</p><a href="/league">AI 리그 구경하기</a>'; return; }
-  world.onPick(i => { if (G && !busy && !document.body.classList.contains('busy')) { if (i === null) { if (selected !== null) select(selected); } else select(i); } }); world.onFrame(drawLabels); addEventListener('resize', layout);
+  player = createPlayer(world, $('world'), { joy: $('joy'), run: $('b-run') });
+  field = createField(world, player, { api, toast, onLost: text => { store.set('fg-save', null); toast(text, 'bad'); showTitle(); } });
+  world.onPick(i => { if (G && !player.active && !busy && !document.body.classList.contains('busy')) { if (i === null) { if (selected !== null) select(selected); } else select(i); } }); world.onFrame(() => { drawLabels(); field.frame(); }); addEventListener('resize', layout);
   $('st-').onclick = () => { stage = clamp(stage - 1); store.set('fg-stage', stage); sfx.tap(); drawTitle(); }; $('st+').onclick = () => { stage = clamp(stage + 1); store.set('fg-stage', stage); sfx.tap(); drawTitle(); };
   $('start').onclick = () => begin(() => api('', { stage })); $('resume').onclick = () => begin(() => api('/' + store.get('fg-save', {}).id));
-  $('b-sound').onclick = () => { snd.toggle(); soundIcon(); }; $('b-help').onclick = () => { if (!busy) { coachStep = 0; coach(); } }; $('b-home').onclick = () => { if (!busy) showTitle(); }; $('fast').onclick = () => { world.hurry(1.6); $('fast').hidden = true; };
-  addEventListener('keydown', e => { if (e.repeat || !['Space', 'Enter'].includes(e.code) || e.target.closest?.('button,a')) return; if (reportNext) { e.preventDefault(); reportNext(); } else if (G && !busy && !G.done && !document.body.classList.contains('on-title')) { e.preventDefault(); runDay(); } });
+  $('b-sound').onclick = () => { snd.toggle(); soundIcon(); }; $('b-field').onclick = () => { sfx.tap(); setField(!player.active); }; $('b-help').onclick = () => { if (!busy) { setField(false); coachStep = 0; coach(); } }; $('b-home').onclick = () => { if (!busy) showTitle(); }; $('fast').onclick = () => { world.hurry(1.6); $('fast').hidden = true; };
+  addEventListener('keydown', e => { if (player.active) { if (e.code === 'Escape' && !field.closePanel()) setField(false); return; } if (e.repeat || !['Space', 'Enter'].includes(e.code) || e.target.closest?.('button,a')) return; if (reportNext) { e.preventDefault(); reportNext(); } else if (G && !busy && !G.done && !document.body.classList.contains('on-title')) { e.preventDefault(); runDay(); } });
   soundIcon(); showTitle();
 }
 main();

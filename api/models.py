@@ -119,6 +119,29 @@ class MaintenanceNotification(Base):
     sent_at = Column(TIMESTAMP(timezone=True), server_default=text("now()"), nullable=False)
 
 
+class FieldIncident(Base):
+    """게임 현장 모드의 조치 이력 1건 (db/schema.sql과 같은 정의 - 운영 DB에서는 create_all이 이 테이블을 만든다)"""
+    __tablename__ = "field_incident"
+    __table_args__ = (
+        CheckConstraint("duration_sec >= 0"),
+        CheckConstraint("result IN ('first_try', 'retried')"),
+        UniqueConstraint("play_id", "incident_no"),
+    )
+
+    incident_id = Column(BigInteger, primary_key=True, autoincrement=True)
+    play_id = Column(String(32), nullable=False)
+    incident_no = Column(Integer, nullable=False)
+    equipment_id = Column(String(20), ForeignKey("equipment.equipment_id"), nullable=False)
+    started_at = Column(TIMESTAMP(timezone=True), nullable=False)
+    cause = Column(String(20), nullable=False)
+    actions = Column(JSONB, nullable=False)
+    duration_sec = Column(Numeric(10, 1), nullable=False)
+    result = Column(String(10), nullable=False)
+    availability = Column(Numeric(5, 1), nullable=False)
+    quality = Column(Numeric(5, 1), nullable=False)
+    created_at = Column(TIMESTAMP(timezone=True), server_default=text("now()"), nullable=False)
+
+
 class MachiningQualityRecord(Base):
     """정밀가공 품질보증 데이터셋(KAMP) 1건. 설비 테이블과 연결하지 않는 별도 도메인 (db/schema.sql 주석 참고)"""
     __tablename__ = "machining_quality_record"

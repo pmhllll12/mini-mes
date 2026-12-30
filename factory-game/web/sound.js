@@ -26,6 +26,7 @@ export const sfx = {
   go: () => [60, 67, 72].forEach((n, i) => tone(n, .22, 'triangle', .3, i * .07)), coin: () => { tone(88, .09, 'square', .1); tone(93, .3, 'square', .1, .07); },
   boom: () => { noise(.9, 700, 1); tone(38, .7, 'sine', .8, 0, master, .5); [0, .28, .56].forEach(d => tone(76, .16, 'square', .1, .3 + d)); },
   fix: () => [76, 80, 83].forEach((n, i) => tone(n, .14, 'triangle', .25, i * .06)), bad: () => { tone(58, .22, 'triangle', .35); tone(53, .35, 'triangle', .35, .16); },
+  alarm: () => [0, .2].forEach(d => { tone(81, .15, 'square', .09, d); tone(76, .15, 'square', .07, d + .1); }),
   truck: () => noise(.8, 260, .5), badge: () => [72, 76, 79, 84].forEach((n, i) => tone(n, .28, 'triangle', .28, i * .08)),
   win: () => [60, 64, 67, 72, 76, 79, 84].forEach((n, i) => tone(n, .5, 'triangle', .3, i * .1)), lose: () => [64, 60, 57, 52].forEach((n, i) => tone(n, .5, 'triangle', .3, i * .2)),
 };

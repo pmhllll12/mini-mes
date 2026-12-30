@@ -4,16 +4,16 @@ import * as T from './vendor/three.module.min.js';
 
 export const EQ = ['EQ-001', 'EQ-002', 'EQ-003'];
 const MX = [-6.2, 0, 6.2], MZ = -2.6, BELT_Z = 1.5, BELT_END = 11.2, GATE_X = 9;
-const C = {
+export const C = {
   grass: 0x8ccf7e, soil: 0xb98a5e, road: 0x57636f, line: 0xf6f1dc, floor: 0xe9e2d3, tile: 0xddd4c1, wall: 0xf7f0e2,
   trim: 0x2f6f73, yellow: 0xffc23d, orange: 0xff7a45, dark: 0x2b3a42, steel: 0x8fa3ad, light: 0xdfe8ea,
   crate: 0xc98d53, box: 0xffd9a0, tape: 0xe2734a, teal: 0x37a6a0, red: 0xe5483d, green: 0x46c37b,
 };
-const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v)), lerp = (a, b, t) => a + (b - a) * t;
+export const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v)), lerp = (a, b, t) => a + (b - a) * t;
 const ease = t => t < .5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2, rand = (a, b) => a + Math.random() * (b - a);
 
 const mats = new Map();
-function mat(color, opt = {}) {
+export function mat(color, opt = {}) {
   const key = color + JSON.stringify(opt);
   if (!mats.has(key)) mats.set(key, new T.MeshStandardMaterial({ color, roughness: .78, metalness: .02, ...opt }));
   return mats.get(key);
@@ -32,12 +32,16 @@ function rbox(w, h, d, r = .12) {
   }
   return boxes.get(key);
 }
-function add(parent, geo, material, x = 0, y = 0, z = 0, cast = true) {
+export function add(parent, geo, material, x = 0, y = 0, z = 0, cast = true) {
   const m = new T.Mesh(geo, typeof material === 'number' ? mat(material) : material);
   m.position.set(x, y, z); m.castShadow = cast; m.receiveShadow = true; parent.add(m); return m;
 }
-const box = (p, w, h, d, c, x, y, z, r) => add(p, rbox(w, h, d, r), c, x, y + h / 2, z);   // y는 바닥 높이
-const cyl = (p, r1, r2, h, c, x, y, z, n = 20) => add(p, new T.CylinderGeometry(r1, r2, h, n), c, x, y + h / 2, z);
+export const box = (p, w, h, d, c, x, y, z, r) => add(p, rbox(w, h, d, r), c, x, y + h / 2, z);   // y는 바닥 높이
+export const cyl = (p, r1, r2, h, c, x, y, z, n = 20) => add(p, new T.CylinderGeometry(r1, r2, h, n), c, x, y + h / 2, z);
+
+// 현장 모드에서 지나갈 수 없는 자리: 네모 {x0,x1,z0,z1} 또는 원 {x,z,r}. h는 카메라를 가리는 높이
+const solids = [];
+const solid = (x, z, w, d, h) => solids.push({ x0: x - w / 2, x1: x + w / 2, z0: z - d / 2, z1: z + d / 2, h });
 
 function textPlane(text, w, h, { bg = null, fg = '#2b3a42', size = 100 } = {}) {
   const cv = document.createElement('canvas'), k = 256 / Math.max(w, h);
@@ -76,6 +80,7 @@ function buildIsland(scene, lamps) {
   lamps.push(glass);
   for (const x of [-11.2, -3.1, 3.1, 11.4]) { box(g, 2.7, 1.9, .2, C.trim, x, 1.7, -6.62, .05); add(g, new T.BoxGeometry(2.3, 1.5, .1), glass, x, 2.65, -6.5, false); box(g, .1, 1.5, .12, C.trim, x, 1.9, -6.44, .02); }
   for (const z of [-5, -2]) { box(g, .2, 1.9, 2, C.trim, -14.02, 1.7, z, .05); add(g, new T.BoxGeometry(.1, 1.5, 1.6), glass, -13.9, 2.65, z, false); }
+  solid(0, -6.8, 28.6, .35, 4.6); solid(-14.2, -3.4, .35, 7, 4.6);
   // 간판
   box(g, 8.4, 1.9, .4, C.trim, 0, 4.9, -6.8, .15);
   const sign = textPlane('AI 공장장', 7.8, 1.5, { fg: '#fff3cf', size: 82 }); sign.position.set(0, 5.86, -6.57); g.add(sign);
@@ -83,14 +88,15 @@ function buildIsland(scene, lamps) {
   cyl(g, .55, .7, 6.4, C.light, -10.5, 0, -8.6); cyl(g, .58, .6, .7, C.red, -10.5, 5, -8.6); cyl(g, .6, .62, .5, C.red, -10.5, 3.4, -8.6);
   cyl(g, 1.5, 1.5, 2.6, C.teal, 10.6, 2.2, -9); add(g, new T.ConeGeometry(1.65, .9, 20), C.trim, 10.6, 5.2, -9);
   for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) cyl(g, .1, .1, 2.4, C.dark, 10.6 + a, 0, -9 + b * .9, 8);
+  solids.push({ x: -10.5, z: -8.6, r: .7, h: 6.4 }); solid(10.6, -9, 2.3, 2.1, 5);
   // 나무, 덤불, 가로등
-  const tree = (x, z, s = 1, c = 0x4fae6a) => { const t = new T.Group(); t.position.set(x, -.05, z); t.scale.setScalar(s); g.add(t); cyl(t, .16, .22, 1, 0x8c6239, 0, 0, 0, 8);
+  const tree = (x, z, s = 1, c = 0x4fae6a) => { const t = new T.Group(); t.position.set(x, -.05, z); t.scale.setScalar(s); g.add(t); solids.push({ x, z, r: .3 * s, h: 0 }); cyl(t, .16, .22, 1, 0x8c6239, 0, 0, 0, 8);
     add(t, new T.IcosahedronGeometry(1, 1), mat(c, { flatShading: true }), 0, 1.8, 0); add(t, new T.IcosahedronGeometry(.68, 1), mat(0x6cc67c, { flatShading: true }), .5, 2.5, .2); };
   tree(-17, -7, 1.3); tree(-16, -3.4, .9, 0x5fb873); tree(-17.2, 2.4, 1.05); tree(16.8, -6.5, 1.25); tree(17.2, -2, 1); tree(16.4, 1.7, .75, 0x5fb873);
   tree(-5, -9.6, 1, 0x5fb873); tree(1.6, -9.9, 1.25); tree(5.6, -9.3, .85); tree(-8, 11.4, .8); tree(3, 11.6, .7, 0x5fb873); tree(15.6, 11.3, .9);
   for (let i = 0; i < 26; i++) add(g, new T.IcosahedronGeometry(rand(.16, .34), 0), mat([0x6cc67c, 0x4fae6a, 0xffd3dc, 0xfff0a8][i % 4], { flatShading: true }), rand(-18, 18), .02, i % 2 ? rand(10.5, 12.2) : rand(-11, -10.2));
   const bulb = new T.MeshStandardMaterial({ color: 0xfff4d6, emissive: 0xffc76b, emissiveIntensity: 0 }); lamps.push(bulb);
-  for (const x of [-15, -5, 5, 15.8]) { cyl(g, .07, .1, 3, C.dark, x, 0, 10.4, 8); box(g, .1, .1, 1, C.dark, x, 2.9, 10, .03); add(g, new T.SphereGeometry(.2, 12, 8), bulb, x, 2.82, 9.6, false); }
+  for (const x of [-15, -5, 5, 15.8]) { solids.push({ x, z: 10.4, r: .14, h: 0 }); cyl(g, .07, .1, 3, C.dark, x, 0, 10.4, 8); box(g, .1, .1, 1, C.dark, x, 2.9, 10, .03); add(g, new T.SphereGeometry(.2, 12, 8), bulb, x, 2.82, 9.6, false); }
   const glow = [-7, 7].map(x => { const l = new T.PointLight(0xffc27a, 0, 22, 1.5); l.position.set(x, 4.2, 1); scene.add(l); return l; });
   return glow;
 }
@@ -105,7 +111,7 @@ function buildClouds(scene) {
 
 // ---------- 기계 ----------
 function buildMachine(scene, i) {
-  const g = new T.Group(); g.position.set(MX[i], .2, MZ); g.userData.eq = i; scene.add(g);
+  const g = new T.Group(); g.position.set(MX[i], .2, MZ); g.userData.eq = i; scene.add(g); solid(MX[i], MZ, 4.3, 3.3, 4.6); solid(MX[i] + .8, -.15, 1.3, 1.7, .8);
   const body = new T.MeshStandardMaterial({ color: C.yellow, roughness: .55 }), top = new T.Group(); g.add(top);
   box(g, 4.3, .4, 3.3, C.dark, 0, 0, 0, .1);
   box(g, 3.8, 2.1, 2.7, body, 0, .4, 0, .22);
@@ -134,11 +140,14 @@ function buildMachine(scene, i) {
   }
   const lampMat = new T.MeshStandardMaterial({ color: 0xffffff, emissive: C.green, emissiveIntensity: 1.4 });
   cyl(g, .07, .07, .9, C.dark, -1.6, 2.45, -.95, 8); add(g, new T.SphereGeometry(.24, 16, 12), lampMat, -1.6, 3.5, -.95, false);
+  // 현장 모드의 경광등: 도는 불빛 두 갈래 (이상이 났을 때만 보인다)
+  const beacon = new T.Group(), ray = new T.MeshBasicMaterial({ color: 0xff3b2f, transparent: true, opacity: .34, depthWrite: false, side: T.DoubleSide }); beacon.position.set(-1.6, 3.5, -.95); beacon.visible = false; g.add(beacon);
+  for (const s of [-1, 1]) { const c = add(beacon, new T.ConeGeometry(.75, 2.6, 20, 1, true), ray, s * 1.35, 0, 0, false); c.rotation.z = s * Math.PI / 2; c.receiveShadow = false; }
   const ring = new T.Mesh(new T.RingGeometry(2.85, 3.1, 48), new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0 }));
   ring.rotation.x = -Math.PI / 2; ring.position.y = .04; ring.scale.y = .85; g.add(ring);
   // 제품이 벨트까지 내려오는 짧은 벨트
   box(scene, 1.3, .55, 1.7, C.dark, MX[i] + .8, .2, -.15, .08); box(scene, 1, .06, 1.7, C.steel, MX[i] + .8, .73, -.15, .02);
-  return { g, body, top, spin, bob, screen, lampMat, ring, state: 'idle', alarm: false, phase: i * 1.7, speed: 0, shown: '' };
+  return { g, body, top, spin, bob, screen, lampMat, ring, beacon, alert: false, state: 'idle', alarm: false, phase: i * 1.7, speed: 0, shown: '' };
 }
 
 function buildRobot(scene, color) {
@@ -187,6 +196,7 @@ export function createWorld(canvas, { calm = false } = {}) {
 
   // 벨트와 검사대
   box(scene, 20.4, .5, 1.5, C.dark, 1.2, .2, BELT_Z, .1); box(scene, 20.2, .07, 1.2, C.steel, 1.2, .68, BELT_Z, .02);
+  solid(1.2, BELT_Z, 20.4, 1.5, .75); solid(GATE_X, BELT_Z, .9, 2.5, 2.8);
   const slats = new T.InstancedMesh(new T.BoxGeometry(.1, .03, 1.16), mat(0x718690), 34); scene.add(slats); let beltPos = 0;
   const gate = new T.Group(); gate.position.set(GATE_X, .2, BELT_Z); scene.add(gate);
   for (const z of [-1, 1]) box(gate, .5, 2.3, .35, C.teal, 0, 0, z, .08); box(gate, .9, .55, 2.5, C.teal, 0, 2.1, 0, .14);
@@ -199,7 +209,7 @@ export function createWorld(canvas, { calm = false } = {}) {
   function stack(color, stripe, x, z, cols, rows) {
     const n = cols * rows * 5, m = new T.InstancedMesh(rbox(.82, .66, .82, .06), mat(color), n), s = new T.InstancedMesh(new T.BoxGeometry(.84, .12, .84), mat(stripe), n);
     for (const k of [m, s]) { k.castShadow = k.receiveShadow = true; k.count = 0; k.frustumCulled = false; scene.add(k); }
-    box(scene, cols * .92 + .2, .14, rows * .92 + .2, 0xa5713f, x + (cols - 1) * .46, .2, z + (rows - 1) * .46, .04);
+    box(scene, cols * .92 + .2, .14, rows * .92 + .2, 0xa5713f, x + (cols - 1) * .46, .2, z + (rows - 1) * .46, .04); solid(x + (cols - 1) * .46, z + (rows - 1) * .46, cols * .92 + .2, rows * .92 + .2, 2.4);
     for (let i = 0; i < n; i++) { const l = Math.floor(i / (cols * rows)), r = i % (cols * rows);
       tmp.position.set(x + (r % cols) * .92, .67 + l * .67, z + Math.floor(r / cols) * .92); tmp.rotation.set(0, ((i * 37) % 7 - 3) * .015, 0); tmp.updateMatrix(); m.setMatrixAt(i, tmp.matrix); s.setMatrixAt(i, tmp.matrix); }
     let shown = 0; return { set: v => { shown = v; }, step: dt => { const c = m.count, d = clamp(Math.ceil(shown / 10), 0, n); if (c !== d) { m.count = s.count = c + Math.sign(d - c) * Math.min(Math.abs(d - c), Math.ceil(dt * 60)); } } };
@@ -244,15 +254,16 @@ export function createWorld(canvas, { calm = false } = {}) {
 
   // ---------- 카메라 ----------
   const HOME = { x: .4, y: .9, z: .6, theta: .42, phi: .98, r: 45 };
-  const cam = { ...HOME }, goal = { ...HOME }; let zoom = 1, inset = { left: 0, right: 0, bottom: 0, top: 0 }, shake = 0, orbit = false, focusI = null, freeAspect = 1.6;
+  const cam = { ...HOME }, goal = { ...HOME }; let zoom = 1, inset = { left: 0, right: 0, bottom: 0, top: 0 }, shake = 0, orbit = false, focusI = null, freeAspect = 1.6, driver = null;   // driver: 현장 모드에서 카메라를 넘겨받는 쪽 {fov, update(dt, camera)}
   function resize() {
     const w = canvas.clientWidth || innerWidth, h = canvas.clientHeight || innerHeight;
     renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.75)); renderer.setSize(w, h, false);
     const fw = Math.max(80, w - inset.right - inset.left), fh = Math.max(80, h - inset.bottom - inset.top); freeAspect = fw / fh;
     // 패널에 가려지지 않는 영역의 가운데에 공장이 오도록 화면을 민다
-    camera.fov = 30 * clamp(h / fh, 1, 2.6); camera.aspect = w / h; camera.setViewOffset(w, h, (inset.right - inset.left) / 2, (inset.bottom - inset.top) / 2, w, h); camera.updateProjectionMatrix();
+    camera.fov = driver ? driver.fov : 30 * clamp(h / fh, 1, 2.6); camera.near = driver ? .2 : 1; camera.aspect = w / h; camera.setViewOffset(w, h, (inset.right - inset.left) / 2, (inset.bottom - inset.top) / 2, w, h); camera.updateProjectionMatrix();
   }
   function applyCamera(dt) {
+    if (driver) { driver.update(dt, camera); sky.position.copy(camera.position); return; }
     if (orbit && !drag) goal.theta += dt * .07;
     const k = 1 - Math.exp(-dt * 5); for (const q of ['x', 'y', 'z', 'theta', 'phi', 'r']) cam[q] = lerp(cam[q], goal[q], k);
     const r = cam.r * zoom * Math.max(1, (focusI === null ? 1.36 : 1) / freeAspect), s = Math.sin(cam.phi);
@@ -266,7 +277,7 @@ export function createWorld(canvas, { calm = false } = {}) {
     machines.forEach((m, k) => { m.selected = k === i; });
   }
   const ptrs = new Map(); let drag = false, moved = 0, pinch = 0, picker = () => {};
-  canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]); drag = true; if (ptrs.size === 1) moved = 0; pinch = 0; });
+  canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); if (driver) return; ptrs.set(e.pointerId, [e.clientX, e.clientY]); drag = true; if (ptrs.size === 1) moved = 0; pinch = 0; });
   canvas.addEventListener('pointermove', e => {
     const p = ptrs.get(e.pointerId); if (!p) return; const dx = e.clientX - p[0], dy = e.clientY - p[1]; ptrs.set(e.pointerId, [e.clientX, e.clientY]); moved += Math.abs(dx) + Math.abs(dy);
     if (ptrs.size === 1) { goal.theta = goal.theta - dx * .006; goal.phi = clamp(goal.phi - dy * .004, .45, 1.32); }
@@ -277,7 +288,7 @@ export function createWorld(canvas, { calm = false } = {}) {
     const b = canvas.getBoundingClientRect(); ray.setFromCamera(new T.Vector2((e.clientX - b.left) / b.width * 2 - 1, 1 - (e.clientY - b.top) / b.height * 2), camera);
     let hit = ray.intersectObjects(machines.map(m => m.g), true)[0]?.object; while (hit && hit.userData.eq === undefined) hit = hit.parent; picker(hit ? hit.userData.eq : null); } };
   canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
-  canvas.addEventListener('wheel', e => { e.preventDefault(); zoom = clamp(zoom * Math.exp(e.deltaY * .001), .5, 1.5); }, { passive: false });
+  canvas.addEventListener('wheel', e => { e.preventDefault(); if (!driver) zoom = clamp(zoom * Math.exp(e.deltaY * .001), .5, 1.5); }, { passive: false });
 
   // ---------- 상태 ----------
   let inspection = 'none', run = null, time = 0, party = 0;
@@ -288,6 +299,12 @@ export function createWorld(canvas, { calm = false } = {}) {
     if (r.mode === 'fix') r.goal.set(MX[i] - .9, .2, -.45);
   }
   function screenText(i, t, bad) { const m = machines[i], k = t + bad; if (m.shown !== k) { m.shown = k; m.screen.draw(t, bad ? '#ff9a8c' : '#8ff0c0', '#1d3238'); } }
+
+  function setAlert(i, on) {                                                               // 현장 모드의 이상 표시 (30일 게임의 설비 상태는 건드리지 않는다)
+    const m = machines[i]; if (m.alert === on) return; m.alert = on; m.beacon.visible = on;
+    if (on) { m.before = m.shown; m.shown = ''; m.screen.draw('이상!', '#ff9a8c', '#1d3238'); m.ring.material.color.set(C.red); }
+    else { m.ring.material.color.set(0xffffff); const bad = m.before.endsWith('true'); screenText(i, m.before.replace(/(true|false|undefined)$/, ''), bad); }
+  }
 
   function setMorning({ equipment, material, stock }) {                                   // 아침: 결정을 기다리는 공장
     EQ.forEach((id, i) => { const e = equipment[id]; setMachine(i, e.available ? 'idle' : 'down', e.wear_alarm); screenText(i, e.available ? '준비' : '수리 중', !e.available); });
@@ -327,9 +344,9 @@ export function createWorld(canvas, { calm = false } = {}) {
       if (m.g.userData.arm) { const [a, f] = m.g.userData.arm; a.rotation.y = Math.sin(m.phase * .35) * .9 * m.speed; a.rotation.z = -.15; f.rotation.z = -.25 + Math.sin(m.phase * .7) * .4 * m.speed; }
       m.top.position.x = on && !calm ? Math.sin(m.phase * 6) * .018 * (m.alarm ? 3 : 1) : 0;
       m.g.rotation.z = lerp(m.g.rotation.z, m.state === 'down' ? .035 : 0, .1);
-      const blink = Math.sin(time * 7) > 0, c = m.state === 'down' ? C.red : m.state === 'fix' || m.alarm ? 0xffa524 : on ? C.green : 0x9fd8c0;
-      m.lampMat.color.set(c); m.lampMat.emissive.set(c); m.lampMat.emissiveIntensity = (m.state === 'down' || m.alarm) && !blink ? .15 : 1.3;
-      m.ring.material.opacity = lerp(m.ring.material.opacity, m.selected ? .85 : 0, .15);
+      const blink = Math.sin(time * 7) > 0, c = m.state === 'down' || m.alert ? C.red : m.state === 'fix' || m.alarm ? 0xffa524 : on ? C.green : 0x9fd8c0;
+      m.lampMat.color.set(c); m.lampMat.emissive.set(c); m.lampMat.emissiveIntensity = (m.state === 'down' || m.alarm || (m.alert && !calm)) && !blink ? .15 : 1.3;
+      m.ring.material.opacity = lerp(m.ring.material.opacity, m.alert ? .75 : m.selected ? .85 : 0, .15); if (m.alert) m.beacon.rotation.y += dt * (calm ? .8 : 4.5);
       if (on && Math.random() < dt * 5) puff(above(i, 5), { color: 0xf4f1ea, size: .22, v: [.3, 1.5, 0], life: 1.6 });
       if (m.state === 'down' && Math.random() < dt * 7) puff(above(i, 2.8), { color: 0x565d61, size: .42, v: [.3, 1.8, 0], life: 2 });
       if (m.alarm && m.state !== 'down' && Math.random() < dt * 2.4) puff(above(i, 3), { color: 0xffffff, size: .2, v: [0, 1.8, 0], life: .9 });
@@ -377,7 +394,12 @@ export function createWorld(canvas, { calm = false } = {}) {
 
   const vec = new T.Vector3();
   const project = (x, y, z) => { vec.set(x, y, z).project(camera); const w = canvas.clientWidth, h = canvas.clientHeight; return [(vec.x + 1) / 2 * w, (1 - vec.y) / 2 * h]; };
+  // 트럭을 앞에 둔다: 밀려나더라도 마지막에는 벽과 설비 밖에 있도록. 로봇은 설비 앞 좁은 통로를 막으므로 지나갈 수 있게 뺀다
+  const obstacles = () => [...[shipTruck, supplyTruck].filter(t => t.g.visible).map(({ g: { position: p } }) => ({ x0: p.x - 2.1, x1: p.x + 2.2, z0: p.z - 1, z1: p.z + 1, h: 2.7 })), ...solids];
   return {
+    setAlert, machineAt: i => [MX[i], MZ],
+    machineGaps: (x, z) => MX.map(m => Math.hypot(Math.max(0, Math.abs(x - m) - 2.15), Math.max(0, Math.abs(z - MZ) - 1.65))),   // 설비마다 옆면까지의 거리
+    scene, obstacles, setDriver: d => { driver = d; ptrs.clear(); drag = false; resize(); },
     setMorning, playDay, focus, setInspection: v => { inspection = v; }, setInset: v => { inset = { ...inset, ...v }; resize(); },
     setOrbit: v => { orbit = v; }, onPick: f => { picker = f; }, onFrame: f => { onFrame = f; },
     deliver: onStop => drive(supplyTruck, -12.4, 1.2, onStop), celebrate: s => { party = s; },

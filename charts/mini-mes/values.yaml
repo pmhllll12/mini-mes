@@ -77,7 +77,7 @@ visionWorker:
   # PatchCore 메모리 뱅크를 통째로 메모리에 올린다. 모델 3개를 올린 워커가 약 2GiB 사용 (12-03 compose, docker stats). 비우면 제한 없음
   resources: {}
 
-# AI 공장장 게임 실시간 리그 (factory-game/live_server.py) - 기본 꺼짐. mini-mes DB·API와 연결하지 않는다
+# AI 공장장 게임 실시간 리그 (factory-game/live_server.py) - 기본 꺼짐. 현장 모드의 조치 이력만 api에 저장한다 (POST /field-incidents)
 # 공개는 Ingress가 아니라 Cloudflare Tunnel이 Service로 바로 보낸다 (infra/k3s/tunnel.sh GAME_HOST)
 factoryGame:
   enabled: false

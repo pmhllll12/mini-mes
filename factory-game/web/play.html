@@ -15,6 +15,15 @@
 </header>
 <nav id="tools"><button id="b-sound" class="round" aria-label="소리 켜고 끄기"></button><button id="b-help" class="round game" aria-label="하는 방법">?</button><button id="b-home" class="round game" aria-label="처음 화면으로">✕</button></nav>
 
+<button id="b-field" class="game" aria-pressed="false">현장 모드</button>
+<button id="b-history" class="game" aria-expanded="false">조치 이력</button>
+<section id="historybox" class="card" aria-labelledby="hi-title" hidden><header><h3 id="hi-title">조치 이력</h3><button class="round" id="hi-close" aria-label="조치 이력 닫기">✕</button></header><div id="hi-body" aria-live="polite"></div></section>
+<p id="field-tip"><span class="keys"><b>WASD</b> 이동, <b>Shift</b> 달리기, <b>드래그</b> 시점 회전, <b>E</b> 점검, <b>H</b> 이력, <b>Esc</b> 나가기</span><span class="touch">왼쪽 원으로 이동, 화면을 밀어 시점 회전</span></p>
+<div id="alerts" hidden></div>
+<button id="b-inspect" hidden></button>
+<div id="inspectbox" class="card" role="dialog" aria-label="설비 점검" hidden><header><h3 id="i-title"></h3><button id="i-close" class="round" aria-label="닫기">✕</button></header><ul id="i-meters"></ul><p id="i-note" role="status"></p><div id="i-acts"></div></div>
+<div id="joy" aria-hidden="true"><i></i></div><button id="b-run" aria-pressed="false">달리기</button>
+
 <aside id="panel" class="game" aria-label="오늘의 결정">
   <div id="coach" hidden></div>
   <div class="scroll">
