@@ -1,4 +1,5 @@
 """실시간 서버를 실제 포트로 띄워 웹 API와 MCP(Streamable HTTP)를 확인한다. mcp가 없으면 건너뛴다."""
+import re
 import socket
 import threading
 import time
@@ -61,6 +62,14 @@ def test_solo_play_over_http(server):
     assert "__MES_LINK__" not in httpx2.get(url + "/").text
     assert "play.js" in httpx2.get(url + "/").text
     assert httpx2.get(url + "/static/vendor/three.module.min.js").status_code == 200
+    page = httpx2.get(url + "/").text
+    assert 'id="b-field"' in page
+    # play.js가 import하는 파일은 모두 공개 목록(STATIC)에 있어야 한다. 하나라도 빠지면 게임 전체가 켜지지 않는다
+    for name in ("play.js", "world.js", "player.js"):
+        source = httpx2.get(f"{url}/static/{name}")
+        assert source.status_code == 200
+        for other in re.findall(r"from '\./([^']+)'", source.text):
+            assert httpx2.get(f"{url}/static/{other}").status_code == 200, other
     assert httpx2.get(url + "/static/live.html").status_code == 404
     assert httpx2.get(url + "/static/..%2Fengine.py").status_code == 404
     assert httpx2.post(url + "/api/play", json={"stage": 1001}).status_code == 400

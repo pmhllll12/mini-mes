@@ -44,7 +44,7 @@ HERE = Path(__file__).parent
 WEB = HERE / "web"
 STATIC = {                                 # /static/으로 내보내는 파일은 여기 적은 것뿐이다
     "scene.js": "text/javascript", "play.js": "text/javascript", "world.js": "text/javascript",
-    "sound.js": "text/javascript", "play.css": "text/css", "vendor/three.module.min.js": "text/javascript",
+    "player.js": "text/javascript", "sound.js": "text/javascript", "play.css": "text/css", "vendor/three.module.min.js": "text/javascript",
     "vendor/jua-korean.woff2": "font/woff2", "vendor/jua-latin.woff2": "font/woff2",
 }
 MAX_BODY = 10_000                          # 결정 JSON 한 건의 최대 바이트

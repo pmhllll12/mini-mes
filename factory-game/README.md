@@ -141,7 +141,8 @@ claude mcp add factory-game -- "$PWD/.venv-mcp/bin/python" "$PWD/factory-game/mc
 - 라이벌은 같은 시드를 `condition` 규칙으로 운영한 기록입니다. 지나간 날의 현금만 보여 줍니다.
 - 별 3개: 흑자, 500만 원 이상, 라이벌보다 높은 이익. 최고 기록과 이어하기 정보는 브라우저(localStorage)에만 저장합니다.
 - 진행 중인 판은 서버 메모리에 있어 서버를 다시 켜면 사라집니다 (최대 300판, 오래 쉰 판부터 지움).
-- 화면은 `web/world.js`(3D), `web/play.js`(조작), `web/sound.js`(소리)입니다. 3D 모양과 소리는 모두 코드로 만들었습니다. three.js(MIT)와 Jua 글꼴(OFL)은 `web/vendor/`에 라이선스와 함께 넣어 외부 주소를 부르지 않습니다.
+- **현장 모드** 버튼을 누르면 작업자가 되어 공장 안을 걸어 다닙니다. WASD로 이동, Shift로 달리기, 드래그로 시점 회전, Esc로 나가기이고 휴대폰은 화면 조이스틱을 씁니다. 하루를 시작하기 전에만 켤 수 있고, 켜져 있는 동안 날짜는 흐르지 않습니다.
+- 화면은 `web/world.js`(3D), `web/player.js`(작업자 이동·충돌·카메라), `web/play.js`(조작), `web/sound.js`(소리)입니다. 3D 모양과 소리는 모두 코드로 만들었습니다. three.js(MIT)와 Jua 글꼴(OFL)은 `web/vendor/`에 라이선스와 함께 넣어 외부 주소를 부르지 않습니다.
 
 ## 실시간 리그 (웹 + MCP)
 

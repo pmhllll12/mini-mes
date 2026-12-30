@@ -21,6 +21,15 @@ h1,h2,strong,.big,output,.chip,.lab,.pop,#toasts>div{font-family:var(--game);fon
 .track{height:6px;border-radius:3px;background:var(--line);margin-top:3px;overflow:hidden}.track i{display:block;height:100%;background:var(--orange);width:0;transition:width .5s}
 .up{color:var(--good)}.down{color:var(--red)}
 #tools{position:fixed;right:16px;top:14px;display:flex;gap:8px;z-index:6}body:not(.on-title) #tools{right:calc(var(--panel) + 28px)}
+/* 현장 모드 */
+#b-field{position:fixed;right:calc(var(--panel) + 28px);top:70px;z-index:6;font:17px var(--game);padding:9px 16px;border-radius:14px;background:var(--teal);color:#fff;box-shadow:0 3px 0 #125450}#b-field:active{transform:translateY(2px);box-shadow:0 1px 0 #125450}
+.busy #b-field,.field #panel{display:none}.field #b-field{right:16px;background:var(--orange);box-shadow:0 3px 0 var(--orange-d)}body.field:not(.on-title) #tools{right:16px}
+#field-tip,#joy,#b-run{display:none}
+.field #field-tip{display:block;position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#2b3a42d9;color:#fff;border-radius:13px;padding:8px 16px;font-size:14px;white-space:nowrap;pointer-events:none}#field-tip b{color:var(--yellow)}#field-tip .touch{display:none}
+@media(pointer:coarse){#field-tip .keys{display:none}#field-tip .touch{display:inline}.field #field-tip{bottom:calc(172px + env(safe-area-inset-bottom));font-size:13px}
+  .field #joy{display:block;position:fixed;z-index:3;left:22px;bottom:calc(24px + env(safe-area-inset-bottom));width:132px;height:132px;border-radius:50%;background:#fffaf066;border:3px solid #fffaf0cc;touch-action:none}
+  #joy i{position:absolute;inset:0;margin:auto;width:56px;height:56px;border-radius:50%;background:var(--paper);box-shadow:0 3px 0 #0003}
+  .field #b-run{display:block;position:fixed;z-index:3;right:24px;bottom:calc(44px + env(safe-area-inset-bottom));width:88px;height:88px;border-radius:50%;background:var(--paper);font:18px var(--game);box-shadow:0 4px 0 #0003}#b-run[aria-pressed=true]{background:var(--yellow)}}
 /* 결정 패널 */
 #panel{position:fixed;right:14px;top:14px;bottom:14px;width:var(--panel);background:var(--paper);border-radius:24px;box-shadow:0 6px 0 #0002,0 18px 40px #1d333c33;display:flex;flex-direction:column;overflow:hidden;transition:transform .45s cubic-bezier(.3,1.2,.5,1)}
 .busy #panel{transform:translateX(calc(100% + 30px))}.busy #panel{visibility:hidden;transition:transform .35s ease-in,visibility 0s .35s}
@@ -74,6 +83,7 @@ footer{padding:10px 16px 18px;border-top:2px solid var(--line);background:var(--
 @media(max-width:760px){
   #hud{left:8px;right:8px;top:8px;gap:6px}.chip{flex:1;min-width:0;padding:5px 10px 7px}.chip strong{font-size:18px}.chip i{font-size:12px}.chip small{font-size:11px;white-space:nowrap}.track{height:4px}
   #tools{top:10px;right:10px}body:not(.on-title) #tools{top:76px;right:8px;gap:6px}.round{width:42px;height:42px}
+  #b-field{top:126px;right:8px;font-size:15px;padding:8px 12px}.field #b-field{right:8px}body.field:not(.on-title) #tools{right:8px}
   #panel{left:0;right:0;top:auto;bottom:0;width:auto;height:52dvh;border-radius:22px 22px 0 0}.busy #panel{transform:translateY(105%)}
   .scroll{padding:12px 14px 4px}footer{padding:7px 14px calc(12px + env(safe-area-inset-bottom))}footer .big{padding:10px;font-size:21px}.cost{margin-bottom:5px}
   #toasts{top:76px;left:8px}#toasts>div{font-size:14px}.lab{font-size:13px;padding:2px 8px}.pop{font-size:22px}
