@@ -28,7 +28,7 @@ export function createField(world, player, { api, toast, onLost }) {
     try { const s = await api(`/${mine}/field${eq === null ? '' : '?inspect=' + EQ[eq]}`); if (id !== mine) return; offline = false; take(s); }
     catch (e) {
       if (id !== mine) return; if (e.status === 404) return onLost(e.message);
-      if (e.status && asked !== null && open === asked) { closePanel(); toast(e.message, 'bad'); } else if (!offline) { offline = true; toast(e.status ? e.message : '서버와 연결이 끊겼습니다. 다시 시도하고 있어요.', 'bad'); }
+      if (e.status && eq !== null && open === eq) { closePanel(); toast(e.message, 'bad'); } else if (!offline) { offline = true; toast(e.status ? e.message : '서버와 연결이 끊겼습니다. 다시 시도하고 있어요.', 'bad'); }
     }
     clearTimeout(timer); timer = setTimeout(poll, POLL);
   }
