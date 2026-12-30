@@ -4,29 +4,41 @@ import * as T from './vendor/three.module.min.js';
 import { add, box, cyl, mat, C, clamp, lerp, textPlane } from './world.js';
 
 export const SIZE = 2;
+const SIGN = { source: '철판', copper: '구리', ship: '출하' };
 const FLOOR = .2, BELT = .3, YAW = d => -d * Math.PI / 2;                                    // 방향 0(오른쪽)이 +x
-const COLORS = { plate: 0xb9c7ce, part: C.teal, product: C.orange };
-const LAMP = { working: C.green, waiting: C.yellow, blocked: C.red };
+const COPPER = 0xc8703a, COLORS = { plate: 0xb9c7ce, part: C.teal, product: C.orange, copper: COPPER, wire: 0xe8a35c, controller: 0x6d5bd0 };
+const LAMP = { working: C.green, waiting: C.yellow, blocked: C.red, closed: C.steel };
 
 function buildKind(kind) {
   const g = new T.Group(); let lamp = null, spin = null;
   if (kind === 'belt') {
     box(g, 2, .16, 1.3, C.dark, 0, 0, 0, .04); g.userData.rails = [-.7, .7].map(z => box(g, 2, .26, .12, C.steel, 0, 0, z, .04));                // 0: 왼쪽(위), 1: 오른쪽(아래) 난간
     g.userData.stubs = [-1, 1].map(s => { const t = box(g, 1.3, .155, .42, C.dark, 0, 0, s * .8, .02); t.visible = false; return t; });
-  } else if (kind === 'press') {
-    box(g, 1.8, .5, 1.8, C.trim, 0, 0, 0, .1); for (const z of [-.72, .72]) box(g, .3, 1.7, .22, C.yellow, 0, .4, z, .06); box(g, .7, .36, 1.75, C.yellow, 0, 1.9, 0, .1);
-    spin = box(g, .8, .5, .95, C.steel, 0, 1.2, 0, .06); spin.userData.kind = 'press'; box(g, .9, .1, 1, C.dark, 0, .5, 0, .03);
+  } else if (kind === 'splitter') {
+    box(g, 1.9, .16, 1.3, C.dark, 0, 0, 0, .04); box(g, 1.3, .155, 1.9, C.dark, 0, 0, 0, .04); for (const x of [-.78, .78]) for (const z of [-.78, .78]) box(g, .34, .9, .34, C.teal, x, 0, z, .06);
+    box(g, 1.9, .16, 1.9, C.teal, 0, .9, 0, .05); box(g, 1.1, .06, .2, C.light, .1, 1.06, 0, .02); box(g, .2, .06, 1.3, C.light, .1, 1.06, 0, .02);
+  } else if (kind === 'press' || kind === 'press2') {
+    const main = kind === 'press' ? C.yellow : C.red;
+    box(g, 1.8, .5, 1.8, C.trim, 0, 0, 0, .1); for (const z of [-.72, .72]) box(g, .3, 1.7, .22, main, 0, .4, z, .06); box(g, .7, .36, 1.75, main, 0, 1.9, 0, .1);
+    spin = box(g, .8, .5, .95, C.steel, 0, 1.2, 0, .06); box(g, .9, .1, 1, C.dark, 0, .5, 0, .03);
   } else if (kind === 'assembler') {
     box(g, 1.8, .7, 1.8, 0x35577d, 0, 0, 0, .1); cyl(g, .5, .6, .25, C.dark, 0, .7, 0); spin = new T.Group(); spin.position.y = .95; g.add(spin);
     box(spin, .26, .9, .26, C.orange, 0, 0, 0, .06); box(spin, .95, .22, .24, C.orange, .35, .8, 0, .06); box(spin, .2, .4, .2, C.dark, .75, .45, 0, .04);
-  } else if (kind === 'source') {
-    box(g, 1.8, 1, 1.8, C.crate, 0, 0, 0, .08); box(g, 1.5, .5, 1.5, C.steel, 0, 1, 0, .06); box(g, 1.1, .3, 1.1, C.light, 0, 1.5, 0, .05);
+  } else if (kind === 'winder') {
+    box(g, 1.8, .5, 1.8, 0x7a4a2e, 0, 0, 0, .1); for (const z of [-.7, .7]) box(g, .4, 1.3, .2, C.steel, 0, .5, z, .05); spin = new T.Group(); spin.position.y = 1.35; g.add(spin);
+    for (const [r, w, c] of [[.5, 1, COPPER], [.62, .1, C.dark]]) for (const z of w === 1 ? [0] : [-.52, .52]) { const m = add(spin, new T.CylinderGeometry(r, r, w, 10), c, 0, 0, z); m.rotation.x = Math.PI / 2; } box(spin, .12, .08, 1.02, C.light, 0, .49, 0, .02);
+  } else if (kind === 'maker') {
+    box(g, 1.8, .7, 1.8, 0x4a3f8f, 0, 0, 0, .1); box(g, 1.2, 1.1, .3, C.light, -.1, .7, -.65, .06); box(g, 1, .7, .06, C.dark, -.1, .95, -.48, .02); spin = new T.Group(); spin.position.y = .75; g.add(spin);
+    cyl(spin, .55, .55, .12, C.steel, 0, 0, 0); box(spin, .5, .3, .5, COLORS.controller, 0, .12, 0, .05); box(spin, .12, .34, .12, C.yellow, .4, .1, 0, .03);
+  } else if (kind === 'source' || kind === 'copper') {
+    box(g, 1.8, 1, 1.8, kind === 'copper' ? COPPER : C.crate, 0, 0, 0, .08); box(g, 1.5, .5, 1.5, C.steel, 0, 1, 0, .06); box(g, 1.1, .3, 1.1, C.light, 0, 1.5, 0, .05);
   } else {
     box(g, 1.9, .12, 1.9, C.dark, 0, 0, 0, .03); for (const z of [-.8, .8]) box(g, .24, 2.1, .24, C.teal, 0, 0, z, .05); box(g, .5, .4, 1.9, C.teal, 0, 2, 0, .08); box(g, .9, .5, .9, C.box, .3, .1, 0, .05);
   }
-  if (kind !== 'belt') { // 나가는 쪽 표시
+  const top = { press: 1.95, press2: 1.95, winder: 1.7, maker: 1.6 }[kind] ?? 1.45;
+  if (kind !== 'belt' && kind !== 'splitter') { // 나가는 쪽 표시
     if (kind !== 'ship') { const a = add(g, new T.ConeGeometry(.24, .42, 3), C.light, .92, .42, 0); a.rotation.set(0, 0, -Math.PI / 2); }
-    if (LAMP.working && kind !== 'ship') { lamp = add(g, new T.SphereGeometry(.15, 14, 10), new T.MeshStandardMaterial({ color: C.yellow, emissive: C.yellow, emissiveIntensity: .7 }), -.7, kind === 'press' ? 2.45 : 1.95, -.7, false); cyl(g, .03, .03, .5, C.dark, -.7, kind === 'press' ? 1.95 : 1.45, -.7, 8); }
+    if (LAMP.working && kind !== 'ship') { lamp = add(g, new T.SphereGeometry(.15, 14, 10), new T.MeshStandardMaterial({ color: C.yellow, emissive: C.yellow, emissiveIntensity: .7 }), -.7, top + .5, -.7, false); cyl(g, .03, .03, .5, C.dark, -.7, top, -.7, 8); }
   }
   return { g, lamp, spin };
 }
@@ -58,7 +70,7 @@ export function createBuildWorld(canvas, { width, height, calm }) {
       if (!m) {
         m = { ...buildKind(u.kind), kind: u.kind, born: calm ? 1 : 0, x: u.x, y: u.y }; m.g.position.set(X(u.x), FLOOR, Z(u.y)); scene.add(m.g); units.set(key, m);
         if (u.kind === 'belt') { m.arrows = [-.5, .5].map(x => { const a = new T.Mesh(arrowGeo, arrowMat); a.position.set(x, .172, 0); m.g.add(a); return a; }); }
-        if (u.kind === 'source' || u.kind === 'ship') { const t = textPlane(u.kind === 'ship' ? '출하' : '철판', 1.7, .55, { bg: '#2b3a42', fg: '#fff', size: 120 }); t.position.y = 2.95; m.g.add(t); m.sign = t; }
+        if (SIGN[u.kind]) { const t = textPlane(SIGN[u.kind], 1.7, .55, { bg: '#2b3a42', fg: '#fff', size: 120 }); t.position.y = 2.95; m.g.add(t); m.sign = t; }
       }
       m.dir = u.dir; m.g.rotation.y = YAW(u.dir); m.status = u.status;
       if (m.lamp && u.status) { const c = LAMP[u.status]; m.lamp.material.color.setHex(c); m.lamp.material.emissive.setHex(c); }
@@ -75,22 +87,23 @@ export function createBuildWorld(canvas, { width, height, calm }) {
   // ---------- 물건 ----------
   // 서버가 0.5초마다 주는 위치 사이를 이어서 움직인다. 종류마다 한 번에 그려 물건이 많아도 가볍다
   const MAXI = 400, dummy = new T.Object3D(), meshes = {}, items = new Map(); let span = .5, clock = 0;
-  const shape = { plate: new T.BoxGeometry(.72, .1, .72), part: new T.CylinderGeometry(.27, .27, .34, 6), product: new T.BoxGeometry(.58, .5, .58) };
-  for (const k in shape) { const m = new T.InstancedMesh(shape[k], mat(COLORS[k], k === 'plate' ? { metalness: .3, roughness: .45 } : {}), MAXI); m.castShadow = true; m.count = 0; m.frustumCulled = false; scene.add(m); meshes[k] = m; }
+  const shape = { plate: new T.BoxGeometry(.72, .1, .72), part: new T.CylinderGeometry(.27, .27, .34, 6), product: new T.BoxGeometry(.58, .5, .58),
+    copper: new T.BoxGeometry(.7, .2, .42), wire: new T.TorusGeometry(.24, .1, 8, 16).rotateX(Math.PI / 2), controller: new T.BoxGeometry(.7, .34, .5) }, LIFT = { plate: .06, part: .17, product: .25, copper: .1, wire: .1, controller: .17 };
+  for (const k in shape) { const m = new T.InstancedMesh(shape[k], mat(COLORS[k], k === 'plate' || k === 'copper' ? { metalness: .3, roughness: .45 } : {}), MAXI); m.castShadow = true; m.count = 0; m.frustumCulled = false; scene.add(m); meshes[k] = m; }
   function setItems(list, seconds) {
     const seen = new Set(); span = clamp(seconds, .1, 1.2); clock = 0;
     for (const [id, kind, x, y] of list) { seen.add(id); const o = items.get(id); if (o) { o.fx = o.x; o.fy = o.y; o.tx = x; o.ty = y; } else items.set(id, { kind, x, y, fx: x, fy: y, tx: x, ty: y }); }
     for (const id of items.keys()) if (!seen.has(id)) items.delete(id);
   }
   function drawItems() {
-    const n = { plate: 0, part: 0, product: 0 }, t = Math.min(1, clock / span);
+    const n = Object.fromEntries(Object.keys(meshes).map(k => [k, 0])), t = Math.min(1, clock / span);
     for (const o of items.values()) {
       const dx = Math.abs(o.tx - o.fx), dy = Math.abs(o.ty - o.fy);
       if (dx > .01 && dy > .01) { // 모퉁이: 칸 가운데를 지나 꺾는다
         const alongX = Math.abs(o.fy - Math.round(o.fy)) < .01, a = alongX ? dx : dy, d = t * (dx + dy), k = Math.min(1, d / a), r = Math.max(0, d - a) / (alongX ? dy : dx);
         o.x = lerp(o.fx, o.tx, alongX ? k : r); o.y = lerp(o.fy, o.ty, alongX ? r : k);
       } else { o.x = lerp(o.fx, o.tx, t); o.y = lerp(o.fy, o.ty, t); }
-      const i = n[o.kind]++; if (i >= MAXI) continue; dummy.position.set(X(o.x), FLOOR + .16 + (o.kind === 'plate' ? .06 : o.kind === 'part' ? .17 : .25), Z(o.y)); dummy.updateMatrix(); meshes[o.kind].setMatrixAt(i, dummy.matrix);
+      const i = n[o.kind]++; if (i >= MAXI) continue; dummy.position.set(X(o.x), FLOOR + .16 + LIFT[o.kind], Z(o.y)); dummy.updateMatrix(); meshes[o.kind].setMatrixAt(i, dummy.matrix);
     }
     for (const k in meshes) { meshes[k].count = Math.min(MAXI, n[k]); meshes[k].instanceMatrix.needsUpdate = true; }
   }
@@ -125,7 +138,7 @@ export function createBuildWorld(canvas, { width, height, calm }) {
       if (m.sign) m.sign.quaternion.copy(m.g.quaternion).invert().multiply(camera.quaternion);   // 표지판은 늘 카메라를 본다
       if (m.born < 1) { m.born = Math.min(1, m.born + dt * 5); m.g.scale.setScalar(.6 + .4 * m.born); }
       if (m.arrows) m.arrows.forEach((a, i) => { a.position.x = calm ? i - .5 : (time + i) % 2 - 1; a.visible = Math.abs(a.position.x) < .78; });
-      if (m.spin && m.status === 'working' && !calm) { if (m.kind === 'press') m.spin.position.y = 1.2 - Math.max(0, Math.sin(time * 5)) * .42 + .25; else m.spin.rotation.y = Math.sin(time * 2.2) * 1.3; }
+      if (m.spin && m.status === 'working' && !calm) { if (m.kind === 'press' || m.kind === 'press2') m.spin.position.y = 1.45 - Math.max(0, Math.sin(time * (m.kind === 'press' ? 5 : 11))) * .42; else if (m.kind === 'winder') m.spin.rotation.z = -time * 4; else if (m.kind === 'maker') m.spin.rotation.y = time * 1.6; else m.spin.rotation.y = Math.sin(time * 2.2) * 1.3; }
     }
     drawItems(); driver.update(dt, camera); for (const f of frames) f(); renderer.render(scene, camera);
   }

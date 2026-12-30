@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from build import CELL, FIXED, HEIGHT, MAX_GAP, MAX_OPS, SPACE, TICK, WIDTH, BuildGames, Plant
+from build import CELL, FIXED, HEIGHT, LEVELS, MAX_GAP, MAX_OPS, SPACE, TICK, WIDTH, BuildGames, Plant
 from session import GameError
 
 
@@ -22,6 +22,11 @@ def put(kind, x, y, d=0):
 
 # 1번 줄: 투입구 → 출하구. (11,4)로 내려가서 위에서 들어간다
 SHIP_LINE = row(1, 10, 1) + [belt(11, 1, 1), belt(11, 2, 1), belt(11, 3, 1)]
+
+
+def opened(level=len(LEVELS)):
+    """그 단계까지 열린 공장"""
+    return Plant(progress={"level": level})
 
 
 def run(plant, seconds):
@@ -42,11 +47,11 @@ def test_plate_travels_to_shipping():
     run(plant, 14)
     assert plant.shipped["plate"] == 0
     run(plant, 60)
-    assert 28 <= plant.state()["per_minute"]["plate"] <= 31 and plant.state()["goals"][0]["done"]      # 2초에 1개
+    assert 28 <= plant.state()["per_minute"]["plate"] <= 31                 # 2초에 1개
 
 
 def test_press_makes_parts_at_its_own_speed():
-    plant = Plant()
+    plant = opened()
     plant.apply(row(1, 4, 1) + [put("press", 5, 1)] + row(6, 10, 1) + SHIP_LINE[-3:])
     run(plant, 120)
     state = plant.state()
@@ -55,17 +60,16 @@ def test_press_makes_parts_at_its_own_speed():
     assert source["status"] in ("blocked", "working") and len(plant.grid[(4, 1)].items) >= 2
 
 
-def test_full_line_makes_products_and_meets_the_last_goal():
-    plant = Plant()
+def test_full_line_makes_products():
+    plant = opened()
     plant.apply(full_line())
     run(plant, 180)
     assert plant.shipped["product"] >= 5 and plant.shipped["part"] == plant.shipped["plate"] == 0
     assert 9 <= plant.state()["per_minute"]["product"] <= 11                                           # 부품 2개에 6초라 가공기가 병목
-    assert all(g["done"] for g in plant.state()["goals"])          # 제품만 출하해도 앞의 목표까지 끝난다
 
 
 def test_assembler_waits_without_parts():
-    plant = Plant()
+    plant = opened()
     plant.apply(row(1, 3, 3) + [put("assembler", 4, 3)])
     run(plant, 30)
     unit = next(u for u in plant.state()["units"] if u["kind"] == "assembler")
@@ -122,7 +126,7 @@ def test_bad_build_changes_nothing(ops):
 
 
 def test_turning_a_belt_keeps_items_and_other_kinds_are_refused():
-    plant = Plant()
+    plant = opened()
     plant.apply(row(1, 3, 1))
     run(plant, 20)
     held = [i.item_id for i in plant.grid[(3, 1)].items]
@@ -135,7 +139,7 @@ def test_turning_a_belt_keeps_items_and_other_kinds_are_refused():
 
 
 def test_same_layout_gives_the_same_result():
-    a, b = Plant(), Plant(full_line())
+    a, b = opened(), Plant(full_line(), progress={"level": len(LEVELS)})
     a.apply(full_line())
     assert run(a, 100).state() == run(b, 100).state()
     assert Plant(a.layout()).layout() == a.layout()
@@ -178,3 +182,106 @@ def test_full_grid_is_cheap():
     run(plant, 3)
     size = len(json.dumps(plant.state()))
     assert time.perf_counter() - start < 0.1 and size < 30_000
+
+
+# 마지막 단계까지 쓰는 공장: 고속 가공기, 구리 → 전선, 제품 + 전선 → 제어기
+CONTROLLER_LINE = [{"op": "remove", "x": 7, "y": 3}, put("press2", 2, 1), put("maker", 7, 3), belt(1, 6, 0), put("winder", 2, 6)] + row(3, 6, 6) + \
+    [belt(7, 6, 3), belt(7, 5, 3), belt(7, 4, 3)]
+
+
+def test_every_level_can_be_finished_with_what_is_open():
+    """잠긴 설비 없이 처음부터 끝까지 갈 수 있어야 한다"""
+    plant = Plant()
+    builds = {0: SHIP_LINE, 1: [{"op": "remove", "x": 5, "y": 1}, put("press", 5, 1)],
+              2: [{"op": "remove", "x": x, "y": 1} for x in range(1, 12)] + [{"op": "remove", "x": 11, "y": 2}] + full_line(),
+              4: [put("press2", 2, 1)], 5: CONTROLLER_LINE}
+    took = []
+    for level in range(len(LEVELS)):
+        assert plant.level == level
+        if level in builds:
+            plant.apply(builds[level])
+        start = plant.tick
+        while plant.level == level:
+            plant.step()
+            assert plant.tick - start < 300 / TICK, f"{level}번 목표를 5분 안에 못 채움"
+        took.append(round((plant.tick - start) * TICK))
+    state = plant.state()
+    assert state["goal"] is None and state["level"] == len(LEVELS) and state["shipped"]["controller"] >= 10, took
+
+
+def test_locked_machines_are_refused_until_the_goal_is_met():
+    plant = Plant()
+    with pytest.raises(GameError, match="아직 열리지 않았습니다"):
+        plant.apply([put("press", 5, 1)])
+    plant.apply(SHIP_LINE)
+    run(plant, 30)
+    assert plant.level == 1 and "press" in plant.state()["unlocked"] and plant.state()["goal"]["have"] == 0
+    plant.apply([{"op": "remove", "x": 5, "y": 1}, put("press", 5, 1)])
+
+
+def test_speed_goal_needs_a_faster_line():
+    """가공기 하나로는 분당 10개라 못 채우고, 고속 가공기로 바꾸면 채운다"""
+    plant = opened(4)
+    plant.apply(full_line())
+    run(plant, 240)
+    assert plant.level == 4
+    plant.apply([put("press2", 2, 1)])
+    run(plant, 120)
+    assert plant.level == 5
+
+
+def test_copper_stays_closed_until_opened():
+    plant = opened(4)
+    plant.apply(row(1, 3, 6))
+    run(plant, 20)
+    copper = next(u for u in plant.state()["units"] if u["kind"] == "copper")
+    assert copper["status"] == "closed" and plant.grid[(1, 6)].items == []
+    plant.level = 5
+    run(plant, 20)
+    assert plant.grid[(3, 6)].items[0].kind == "copper"
+
+
+def test_splitter_shares_evenly_and_skips_a_blocked_side():
+    plant = opened()
+    plant.apply([belt(1, 3, 0), put("splitter", 2, 3), belt(3, 3, 0), belt(4, 3, 0), belt(2, 2, 3), belt(2, 1, 3), belt(2, 4, 1), belt(2, 5, 1)])
+    run(plant, 13)
+    ends = [sum(len(plant.grid[c].items) for c in side) for side in (((2, 2), (2, 1)), ((3, 3), (4, 3)), ((2, 4), (2, 5)))]
+    assert sum(ends) >= 4 and max(ends) - min(ends) <= 1
+    run(plant, 60)                                                  # 셋 다 막히면 뒤로 밀리고, 하나를 트면 그쪽으로만 간다
+    assert plant.grid[(2, 3)].items and len(plant.grid[(1, 3)].items) >= 2
+    before = plant.shipped["plate"]
+    plant.apply(row(5, 10, 3) + [belt(11, 3, 1)])
+    run(plant, 60)
+    assert plant.shipped["plate"] - before >= 25
+
+
+def test_splitter_takes_items_only_from_behind():
+    plant = opened()
+    plant.apply([belt(1, 1, 0), belt(2, 1, 1), put("splitter", 2, 2, 0)])
+    run(plant, 20)
+    assert plant.grid[(2, 2)].items == []
+
+
+def test_upgrading_a_press_keeps_what_is_inside():
+    plant = opened()
+    plant.apply([belt(1, 1, 0), put("press", 2, 1)])
+    run(plant, 6)
+    stock, left = dict(plant.grid[(2, 1)].stock), plant.grid[(2, 1)].left
+    plant.apply([put("press2", 2, 1)])
+    unit = plant.grid[(2, 1)]
+    assert unit.kind == "press2" and unit.stock == stock and unit.left == min(left, 8)
+
+
+def test_progress_is_restored_and_checked():
+    plant = Plant(progress={"level": 3, "got": 7, "shipped": {"product": 12}})
+    assert (plant.level, plant.got, plant.shipped["product"], plant.shipped["plate"]) == (3, 7, 12, 0)
+    assert plant.state()["goal"]["have"] == 7
+    for bad in ([], "x", {"level": 99}, {"level": -1}, {"level": True}, {"got": 1.5}, {"shipped": []}, {"shipped": {"plate": "1"}}):
+        with pytest.raises(GameError):
+            Plant(progress=bad)
+
+
+def test_old_layout_without_progress_opens_what_it_uses():
+    """1단계 때 저장한 배치에는 진행 상황이 없다. 지은 조립기를 쓸 수 있는 단계부터 이어진다"""
+    plant = Plant(full_line())
+    assert plant.level == 2 and "assembler" in plant.unlocked() and "splitter" not in plant.unlocked()

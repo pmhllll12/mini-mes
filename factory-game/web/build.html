@@ -8,20 +8,15 @@
 <canvas id="world" aria-label="3D 공장. 도구를 고르고 바닥을 누르면 설비를 놓습니다"></canvas>
 <div id="marks" aria-hidden="true"></div>
 
-<section id="goals" aria-label="목표"><h2>목표</h2><ol id="goal-list"></ol><dl id="shipped"></dl></section>
+<section id="goals" aria-label="납품 목표"><h2 id="goal-n">납품 목표</h2><p id="goal-text"></p><div class="gbar"><i id="goal-bar"></i></div><p id="goal-have"></p><p id="goal-opens"></p><dl id="shipped"></dl></section>
 <nav id="btools">
   <button id="b-view" class="pill" aria-pressed="false">위에서 보기</button>
-  <button id="b-clear" class="pill plain">모두 치우기</button>
+  <button id="b-clear" class="pill plain">모두 치우기</button><button id="b-reset" class="pill plain">처음부터</button>
   <button id="b-sound" class="round" aria-label="소리 켜고 끄기"></button><a href="/" class="round" aria-label="처음 화면으로">✕</a>
 </nav>
 <div id="info" class="card" role="status" hidden></div>
-<div id="hotbar" role="toolbar" aria-label="짓기 도구">
-  <button data-tool="belt" aria-pressed="false"><b>1</b><strong>컨베이어</strong><small>끌어서 잇기</small></button>
-  <button data-tool="press" aria-pressed="false"><b>2</b><strong>가공기</strong><small>철판 1 → 부품 1</small></button>
-  <button data-tool="assembler" aria-pressed="false"><b>3</b><strong>조립기</strong><small>철판 1 + 부품 2 → 제품 1</small></button>
-  <button data-tool="remove" aria-pressed="false"><b>4</b><strong>철거</strong><small>끌어서 여러 칸</small></button>
-  <button id="b-rotate"><b>R</b><strong>돌리기</strong><small id="dir-text">오른쪽</small></button>
-</div>
+<div id="hotbar" role="toolbar" aria-label="짓기 도구"></div>
+<div id="unlock" class="card" role="dialog" aria-label="새 설비" hidden></div>
 <p id="btip"></p>
 <div id="joy" aria-hidden="true"><i></i></div><button id="b-run" aria-pressed="false">달리기</button>
 <div id="toasts" role="status"></div>

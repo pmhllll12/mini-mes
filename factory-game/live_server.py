@@ -6,7 +6,7 @@ AI 공장장 게임 실시간 서버 - 웹 화면 + MCP(Streamable HTTP) + 서�
 - GET  /api/play/{id}/field 현장 모드 상태 (?inspect=설비ID면 센서값도), POST는 조치 {incident_id, action}
 - POST /api/play/{id}/rush  3분 출동 시작. 그 뒤로는 위의 field에 ?rush=1을 붙인다
 - GET  /api/play/{id}/field/history 최근 조치 이력과 평균 조치 시간(MTTR)
-- GET  /build 공장 짓기 화면, POST /api/build 새 공장 {layout}, GET·POST /api/build/{id} 상태와 놓기·철거 {ops} (build.py)
+- GET  /build 공장 짓기 화면, POST /api/build 새 공장 {layout, progress}, GET·POST /api/build/{id} 상태와 놓기·철거 {ops} (build.py)
 - GET  /league      AI 리그 실시간 화면 (순위표, 공장 그림, 참가 신청)
 - GET  /api/live    화면이 몇 초마다 읽는 현황 JSON (토큰 없음)
 - POST /api/join    이름 → 토큰 발급 (IP당 10분에 3번)
@@ -252,7 +252,8 @@ def create_app(league: League, public_url: str = "", allowed_hosts: Optional[lis
         if not build_limit.allow(client_ip(request)):
             return JSONResponse({"error": "새 공장을 너무 자주 열었습니다. 잠시 뒤 다시 해 주세요."}, status_code=429)
         try:
-            return JSONResponse(build.new((await read_json(request)).get("layout")))
+            body = await read_json(request)
+            return JSONResponse(build.new(body.get("layout"), body.get("progress")))
         except GameError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
 

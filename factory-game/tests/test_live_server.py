@@ -147,6 +147,8 @@ def test_build_mode(server):
     assert "공장 짓기" in httpx2.get(url + "/build").text
     assert all(httpx2.get(url + "/static/" + f).status_code == 200 for f in ("build.js", "build3d.js", "build.css"))
     belt = {"op": "place", "kind": "belt", "x": 1, "y": 1, "dir": 0}
+    assert httpx2.post(url + "/api/build", json={"progress": {"level": 3}}).json()["level"] == 3
+    assert httpx2.post(url + "/api/build", json={"progress": {"level": 99}}).status_code == 400
     made = httpx2.post(url + "/api/build", json={"layout": [belt]}).json()
     where = url + "/api/build/" + made["id"]
     assert made["rules"]["width"] == 12 and any(u["kind"] == "belt" for u in made["units"])
