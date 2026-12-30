@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#8fd0e4"><title>공장 짓기 - AI 공장장</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ff7a45'/%3E%3Cpath d='M6 25V13l7 5v-5l7 5V7h5v18z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="preload" href="/static/vendor/jua-korean.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/play.css"><link rel="stylesheet" href="/static/build.css"></head>
+<body class="build">
+<canvas id="world" aria-label="3D 공장. 도구를 고르고 바닥을 누르면 설비를 놓습니다"></canvas>
+<div id="marks" aria-hidden="true"></div>
+
+<section id="goals" aria-label="납품 목표"><h2 id="goal-n">납품 목표</h2><p id="goal-text"></p><div class="gbar"><i id="goal-bar"></i></div><p id="goal-have"></p><p id="goal-opens"></p><dl id="shipped"></dl><div id="util" hidden></div></section>
+<nav id="btools">
+  <button id="b-view" class="pill" aria-pressed="false">위에서 보기</button>
+  <button id="b-util" class="pill plain" aria-pressed="false">가동률 보기</button>
+  <button id="b-clear" class="pill plain">모두 치우기</button><button id="b-reset" class="pill plain">처음부터</button>
+  <button id="b-sound" class="round" aria-label="소리 켜고 끄기"></button><a href="/" class="round" aria-label="처음 화면으로">✕</a>
+</nav>
+<div id="info" class="card" role="region" aria-label="설비 상태" hidden><button id="info-x" class="round" aria-label="닫기">✕</button><div id="info-top"></div><ul id="i-meters"></ul><p id="i-note" role="status"></p><div id="i-acts"></div></div>
+<div id="hotbar" role="toolbar" aria-label="짓기 도구"></div>
+<div id="unlock" class="card" role="dialog" aria-label="새 설비" hidden></div>
+<p id="btip"></p>
+<div id="joy" aria-hidden="true"><i></i></div><button id="b-run" aria-pressed="false">달리기</button>
+<div id="toasts" role="status"></div>
+<noscript>이 게임은 자바스크립트가 필요합니다.</noscript>
+<script type="module" src="/static/build.js"></script>
+</body></html>

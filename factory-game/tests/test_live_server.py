@@ -140,3 +140,26 @@ async def test_token_in_url_works(server):
         await s.initialize()
         res = await s.call_tool("get_status", {})
         assert not res.is_error and res.structured_content["player"] == "주소 토큰"
+
+
+def test_build_mode(server):
+    url, _ = server
+    assert "공장 짓기" in httpx2.get(url + "/build").text
+    assert all(httpx2.get(url + "/static/" + f).status_code == 200 for f in ("build.js", "build3d.js", "build.css"))
+    belt = {"op": "place", "kind": "belt", "x": 1, "y": 1, "dir": 0}
+    assert httpx2.post(url + "/api/build", json={"progress": {"level": 3}}).json()["level"] == 3
+    assert httpx2.post(url + "/api/build", json={"progress": {"level": 99}}).status_code == 400
+    worn = httpx2.post(url + "/api/build", json={"layout": [{"kind": "press", "x": 2, "y": 1, "dir": 0, "wear": 200}], "progress": {"level": 5}}).json()
+    cared = httpx2.post(url + "/api/build/" + worn["id"], json={"care": {"x": 2, "y": 1}}).json()
+    assert cared["result"]["message"] and any(u["kind"] == "press" and u["status"] == "care" and u["wear"] == 0 for u in cared["units"])
+    full = [{"kind": "press", "x": x, "y": y, "dir": 0, "wear": 200} for x in range(1, 11) for y in range(8)]      # 가득 채운 공장도 다시 열린다
+    assert httpx2.post(url + "/api/build", json={"layout": full, "progress": {"level": 5}}).status_code == 200
+    assert httpx2.post(url + "/api/build/" + worn["id"], json={"fix": {"x": 2, "y": 1, "id": 1, "action": "jam"}}).status_code == 400
+    made = httpx2.post(url + "/api/build", json={"layout": [belt]}).json()
+    where = url + "/api/build/" + made["id"]
+    assert made["rules"]["width"] == 12 and any(u["kind"] == "belt" for u in made["units"])
+    assert httpx2.post(where, json={"ops": [{**belt, "x": 2}]}).status_code == 200
+    assert len([u for u in httpx2.get(where).json()["units"] if u["kind"] == "belt"]) == 2
+    assert httpx2.post(where, json={"ops": [{**belt, "x": 99}]}).status_code == 400
+    assert httpx2.post(url + "/api/build", json={"layout": "x"}).status_code == 400
+    assert httpx2.get(url + "/api/build/none").status_code == 404
