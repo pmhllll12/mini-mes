@@ -15,6 +15,8 @@ from typing import Dict, Optional
 from field import FieldShift
 from field_store import FieldStore
 from play import play
+from rush import RushShift
+from rush import rules as rush_rules
 from session import DEV_SEEDS, GameError, GameSession
 from strategies import STRATEGIES
 
@@ -33,6 +35,7 @@ class SoloGames:
         self.max_games, self.clock, self.store = max_games, clock, store or FieldStore()
         self.games: "OrderedDict[str, GameSession]" = OrderedDict()
         self.shifts: Dict[str, FieldShift] = {}
+        self.rushes: Dict[str, RushShift] = {}          # 3분 출동. 현장 모드의 이상과 따로 움직인다
 
     def new(self, seed) -> dict:
         session = GameSession()
@@ -42,6 +45,7 @@ class SoloGames:
         while len(self.games) > self.max_games:
             old, _ = self.games.popitem(last=False)
             self.shifts.pop(old, None)
+            self.rushes.pop(old, None)
         return self.state(game_id)
 
     def _get(self, game_id: str) -> GameSession:
@@ -66,27 +70,40 @@ class SoloGames:
 
     # ---------- 현장 모드 ----------
 
-    def _shift(self, game_id: str) -> tuple:
+    def _shift(self, game_id: str, rush: bool = False) -> tuple:
         """시계를 지금까지 보낸 현장과, 30일 게임에서 수리 중인 설비"""
         s = self._get(game_id)
         if s.game.done:
             raise GameError("끝난 판에서는 현장에 나갈 수 없습니다")
         down = [eq for eq, e in s.game.observe()["equipment"].items() if not e["available"]]
-        shift = self.shifts.setdefault(game_id, FieldShift(clock=self.clock))
+        if rush:
+            if game_id not in self.rushes:
+                raise GameError("먼저 출동을 시작해 주세요")
+            shift = self.rushes[game_id]
+        else:
+            shift = self.shifts.setdefault(game_id, FieldShift(clock=self.clock))
         shift.sync(down)
         return shift, down
 
-    def field(self, game_id: str, inspect: Optional[str] = None) -> dict:
-        shift, down = self._shift(game_id)
+    def field(self, game_id: str, inspect: Optional[str] = None, rush: bool = False) -> dict:
+        shift, down = self._shift(game_id, rush)
         view = shift.inspect(inspect, down) if inspect else None
         return {**shift.state(down), "inspection": view}
 
-    def field_act(self, game_id: str, incident_id, action) -> dict:
-        shift, down = self._shift(game_id)
+    def field_act(self, game_id: str, incident_id, action, rush: bool = False) -> dict:
+        shift, down = self._shift(game_id, rush)
         result = shift.act(incident_id, action)
-        if result["correct"]:
+        if result["correct"] and not rush:
             self.store.add(shift.history[-1])
         return {**shift.state(down), "result": result, "inspection": shift.inspect(result["equipment_id"], down)}
+
+    def rush_start(self, game_id: str) -> dict:
+        """3분 출동을 처음부터 시작한다. 하던 출동이 있으면 버린다"""
+        s = self._get(game_id)
+        if s.game.done:
+            raise GameError("끝난 판에서는 현장에 나갈 수 없습니다")
+        self.rushes[game_id] = RushShift(clock=self.clock)
+        return {**self.field(game_id, rush=True), "rules": rush_rules()}
 
     def field_records(self, game_id: str) -> tuple:
         """이력을 찾을 번호와 이번 판의 이력 (메모리)"""

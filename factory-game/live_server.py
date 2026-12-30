@@ -4,6 +4,7 @@ AI 공장장 게임 실시간 서버 - 웹 화면 + MCP(Streamable HTTP) + 서�
 - GET  /            사람이 직접 하는 3D 게임 (web/play.html)
 - POST /api/play            스테이지(시드) → 새 판, GET /api/play/{id} 이어하기, POST /api/play/{id} 하루 결정
 - GET  /api/play/{id}/field 현장 모드 상태 (?inspect=설비ID면 센서값도), POST는 조치 {incident_id, action}
+- POST /api/play/{id}/rush  3분 출동 시작. 그 뒤로는 위의 field에 ?rush=1을 붙인다
 - GET  /api/play/{id}/field/history 최근 조치 이력과 평균 조치 시간(MTTR)
 - GET  /league      AI 리그 실시간 화면 (순위표, 공장 그림, 참가 신청)
 - GET  /api/live    화면이 몇 초마다 읽는 현황 JSON (토큰 없음)
@@ -244,12 +245,14 @@ def create_app(league: League, public_url: str = "", allowed_hosts: Optional[lis
             return JSONResponse({"error": str(e)}, status_code=400)
 
     async def play_field(request: Request) -> Response:
-        game_id = request.path_params["game_id"]
+        game_id, rush = request.path_params["game_id"], request.query_params.get("rush") == "1"
         try:
+            if request.url.path.endswith("/rush"):
+                return JSONResponse(solo.rush_start(game_id))
             if request.method == "POST":
                 body = await read_json(request)
-                return JSONResponse(solo.field_act(game_id, body.get("incident_id"), body.get("action")))
-            return JSONResponse(solo.field(game_id, request.query_params.get("inspect")), headers={"Cache-Control": "no-store"})
+                return JSONResponse(solo.field_act(game_id, body.get("incident_id"), body.get("action"), rush))
+            return JSONResponse(solo.field(game_id, request.query_params.get("inspect"), rush), headers={"Cache-Control": "no-store"})
         except KeyError:
             return JSONResponse({"error": "저장된 판이 없습니다. 새로 시작해 주세요."}, status_code=404)
         except GameError as e:
@@ -299,6 +302,7 @@ def create_app(league: League, public_url: str = "", allowed_hosts: Optional[lis
         Route("/api/play", play_new, methods=["POST"]),
         Route("/api/play/{game_id}", play_game, methods=["GET", "POST"]),
         Route("/api/play/{game_id}/field", play_field, methods=["GET", "POST"]),
+        Route("/api/play/{game_id}/rush", play_field, methods=["POST"]),
         Route("/api/play/{game_id}/field/history", play_field_history),
         Route("/api/live", api_live), Route("/api/join", api_join, methods=["POST"]),
         Route("/mcp", StreamableHTTPASGIApp(manager)),

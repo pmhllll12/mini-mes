@@ -70,7 +70,9 @@ class Incident:
 
 
 class FieldShift:
-    """게임 한 판의 현장. sync()로 시계를 보내고, inspect()로 센서를 보고, act()로 조치한다."""
+    """게임 한 판의 현장. sync()로 시계를 보내고, inspect()로 센서를 보고, act()로 조치한다.
+    3분 출동(rush.py)은 아래 값과 _wait()만 바꿔 같은 판정을 쓴다."""
+    max_active, grace, drop, recover, wrong_penalty = MAX_ACTIVE, GRACE, DROP, RECOVER, WRONG_PENALTY
 
     def __init__(self, rng: Optional[random.Random] = None, clock=time.monotonic):
         self.rng, self._clock = rng or random.Random(), clock
@@ -79,7 +81,10 @@ class FieldShift:
         self.levels = {eq: dict(BASE) for eq in EQUIPMENT_IDS}
         self.incidents: Dict[str, Incident] = {}
         self.history: List[dict] = []                      # 조치를 마친 이상
-        self._count, self._next = 0, self.rng.uniform(*FIRST_WAIT)
+        self._count, self._next = 0, self._first_wait()
+
+    def _first_wait(self) -> float:
+        return self.rng.uniform(*FIRST_WAIT)
 
     # ---------- 시간 ----------
 
@@ -94,17 +99,20 @@ class FieldShift:
             inc = self.incidents.get(eq)
             if inc is None:
                 for k in level:
-                    level[k] = min(BASE[k], level[k] + RECOVER[k] * dt)
+                    level[k] = min(BASE[k], level[k] + self.recover[k] * dt)
             else:
-                late = min(dt, max(0.0, self.now + dt - inc.started - GRACE))
+                late = min(dt, max(0.0, self.now + dt - inc.started - self.grace))
                 for k in level:
-                    level[k] = max(FLOOR[k], level[k] - DROP[k] * late)
+                    level[k] = max(FLOOR[k], level[k] - self.drop[k] * late)
         self.now += dt
         if self.now >= self._next:
             free = [eq for eq in EQUIPMENT_IDS if eq not in self.incidents and eq not in down]
-            if free and len(self.incidents) < MAX_ACTIVE:
+            if free and len(self.incidents) < self.max_active:
                 self._break(self.rng.choice(free))
-            self._next = self.now + self.rng.uniform(*NEXT_WAIT)
+            self._next = self.now + self._wait()
+
+    def _wait(self) -> float:
+        return self.rng.uniform(*NEXT_WAIT)
 
     def _break(self, eq: str) -> None:
         cause = self.rng.choice(list(CAUSES))
@@ -122,7 +130,7 @@ class FieldShift:
             inc = self.incidents.get(eq)
             out[eq] = {"available": eq not in down, **{k: round(v, 1) for k, v in self.levels[eq].items()},
                        "incident": inc and {"id": inc.incident_id, "elapsed_sec": round(self.now - inc.started),
-                                            "dropping": self.now - inc.started > GRACE, "inspected": inc.inspected}}
+                                            "dropping": self.now - inc.started > self.grace, "inspected": inc.inspected}}
         return {"clock": round(self.now, 2), "equipment": out, "resolved": len(self.history)}
 
     def inspect(self, eq: str, down=()) -> dict:
@@ -167,9 +175,9 @@ class FieldShift:
         inc.tried.append(action)
         level, eq = self.levels[inc.equipment_id], inc.equipment_id
         if action != inc.cause:
-            level["availability"] = max(FLOOR["availability"], level["availability"] - WRONG_PENALTY)
+            level["availability"] = max(FLOOR["availability"], level["availability"] - self.wrong_penalty)
             return {"correct": False, "equipment_id": eq,
-                    "message": f"조치했지만 센서값이 그대로입니다. 가동률이 {WRONG_PENALTY:g}%p 떨어졌습니다."}
+                    "message": f"조치했지만 센서값이 그대로입니다. 가동률이 {self.wrong_penalty:g}%p 떨어졌습니다."}
         del self.incidents[eq]
         cause = CAUSES[inc.cause]
         record = {"play_id": self.play_id, "incident_no": inc.incident_id, "equipment_id": eq, "started_at": inc.started_at, "cause": inc.cause,
