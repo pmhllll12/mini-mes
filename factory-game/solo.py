@@ -3,12 +3,16 @@
 
 - 엔진과 규칙은 AI가 하는 게임과 같다. 숨은 마모도는 여기서도 보내지 않는다
 - 라이벌은 같은 시드를 센서 규칙(condition)으로 운영한 기록. 미래를 알려 주지 않도록 지나간 날의 현금만 보낸다
+- 현장 모드(field.py)의 이상 이벤트는 판마다 따로 두고, 30일 게임의 결과를 바꾸지 않는다
 - 판은 메모리에만 둔다. 서버를 다시 켜면 사라지고, max_games를 넘으면 가장 오래 쉬던 판부터 지운다
 """
 import secrets
+import time
 from collections import OrderedDict
 from functools import lru_cache
+from typing import Dict, Optional
 
+from field import FieldShift
 from play import play
 from session import DEV_SEEDS, GameError, GameSession
 from strategies import STRATEGIES
@@ -24,9 +28,10 @@ def rival_run(seed: int) -> tuple:
 
 
 class SoloGames:
-    def __init__(self, max_games: int = 300):
-        self.max_games = max_games
+    def __init__(self, max_games: int = 300, clock=time.monotonic):
+        self.max_games, self.clock = max_games, clock
         self.games: "OrderedDict[str, GameSession]" = OrderedDict()
+        self.shifts: Dict[str, FieldShift] = {}
 
     def new(self, seed) -> dict:
         session = GameSession()
@@ -34,7 +39,8 @@ class SoloGames:
         game_id = secrets.token_urlsafe(16)
         self.games[game_id] = session
         while len(self.games) > self.max_games:
-            self.games.popitem(last=False)
+            old, _ = self.games.popitem(last=False)
+            self.shifts.pop(old, None)
         return self.state(game_id)
 
     def _get(self, game_id: str) -> GameSession:
@@ -56,6 +62,28 @@ class SoloGames:
         s = self._get(game_id)
         out = s.decide_day(decision)
         return self._finish(s, {"result": out["result"], "done": out["done"], "rival_cash": self._rival_cash(s)})
+
+    # ---------- 현장 모드 ----------
+
+    def _shift(self, game_id: str) -> tuple:
+        """시계를 지금까지 보낸 현장과, 30일 게임에서 수리 중인 설비"""
+        s = self._get(game_id)
+        if s.game.done:
+            raise GameError("끝난 판에서는 현장에 나갈 수 없습니다")
+        down = [eq for eq, e in s.game.observe()["equipment"].items() if not e["available"]]
+        shift = self.shifts.setdefault(game_id, FieldShift(clock=self.clock))
+        shift.sync(down)
+        return shift, down
+
+    def field(self, game_id: str, inspect: Optional[str] = None) -> dict:
+        shift, down = self._shift(game_id)
+        view = shift.inspect(inspect, down) if inspect else None
+        return {**shift.state(down), "inspection": view}
+
+    def field_act(self, game_id: str, incident_id, action) -> dict:
+        shift, down = self._shift(game_id)
+        result = shift.act(incident_id, action)
+        return {**shift.state(down), "result": result, "inspection": shift.inspect(result["equipment_id"], down)}
 
     @staticmethod
     def _rival_cash(s: GameSession) -> list:

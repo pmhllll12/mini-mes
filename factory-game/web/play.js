@@ -1,6 +1,7 @@
 // 사람이 하는 게임의 화면과 조작. 규칙 계산은 전부 서버(engine.py)가 하고, 여기서는 결정을 모아 보내고 결과를 보여 준다.
 import { createWorld, EQ } from './world.js';
 import { createPlayer } from './player.js';
+import { createField } from './field.js';
 import * as snd from './sound.js';
 const { sfx } = snd;
 const $ = id => document.getElementById(id), esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -8,7 +9,7 @@ const num = n => Math.round(n).toLocaleString('ko-KR'), man = n => num(n / 1e4) 
 const STAGES = 30, calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
 const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => localStorage.setItem(k, JSON.stringify(v)) };
 
-let world, player, G = null, plan = null, busy = false, stage = clamp(store.get('fg-stage', 1)), coachStep = -1, reportNext = null;
+let world, player, field, G = null, plan = null, busy = false, stage = clamp(store.get('fg-stage', 1)), coachStep = -1, reportNext = null;
 function clamp(n) { return Math.min(STAGES, Math.max(1, Number(n) || 1)); }
 
 async function api(path, body) {
@@ -173,7 +174,7 @@ function endCoach() { if (coachStep >= 0) store.set('fg-coach', true); coachStep
 // 하루를 시작하기 전에만 켤 수 있다. 켜져 있는 동안 날짜는 흐르지 않고 결정 패널은 숨는다
 function setField(on) {
   if (player.active === on || (on && (!G || busy || G.done))) return;
-  if (on) { selected = null; world.focus(null); mark(); player.start(); } else player.stop();
+  if (on) { selected = null; world.focus(null); mark(); player.start(); field.start(G.id); } else { field.stop(); player.stop(); }
   document.body.classList.toggle('field', on); $('b-field').textContent = on ? '현장 나가기' : '현장 모드'; $('b-field').setAttribute('aria-pressed', on); $('b-field').blur(); layout();
 }
 
@@ -197,11 +198,12 @@ async function main() {
   await Promise.race([Promise.all([document.fonts.load('40px Jua', '공장'), document.fonts.load('40px Jua', 'AI 1')]), new Promise(r => setTimeout(r, 2500))]).catch(() => {});
   try { world = createWorld($('world'), { calm }); } catch (e) { console.error(e); $('title').innerHTML = '<h1>AI 공장장</h1><p class="lead">이 브라우저에서는 3D 화면을 켤 수 없습니다. 크롬이나 엣지 최신 버전으로 열어 주세요.</p><a href="/league">AI 리그 구경하기</a>'; return; }
   player = createPlayer(world, $('world'), { joy: $('joy'), run: $('b-run') });
-  world.onPick(i => { if (G && !player.active && !busy && !document.body.classList.contains('busy')) { if (i === null) { if (selected !== null) select(selected); } else select(i); } }); world.onFrame(drawLabels); addEventListener('resize', layout);
+  field = createField(world, player, { api, toast, onLost: text => { store.set('fg-save', null); toast(text, 'bad'); showTitle(); } });
+  world.onPick(i => { if (G && !player.active && !busy && !document.body.classList.contains('busy')) { if (i === null) { if (selected !== null) select(selected); } else select(i); } }); world.onFrame(() => { drawLabels(); field.frame(); }); addEventListener('resize', layout);
   $('st-').onclick = () => { stage = clamp(stage - 1); store.set('fg-stage', stage); sfx.tap(); drawTitle(); }; $('st+').onclick = () => { stage = clamp(stage + 1); store.set('fg-stage', stage); sfx.tap(); drawTitle(); };
   $('start').onclick = () => begin(() => api('', { stage })); $('resume').onclick = () => begin(() => api('/' + store.get('fg-save', {}).id));
   $('b-sound').onclick = () => { snd.toggle(); soundIcon(); }; $('b-field').onclick = () => { sfx.tap(); setField(!player.active); }; $('b-help').onclick = () => { if (!busy) { setField(false); coachStep = 0; coach(); } }; $('b-home').onclick = () => { if (!busy) showTitle(); }; $('fast').onclick = () => { world.hurry(1.6); $('fast').hidden = true; };
-  addEventListener('keydown', e => { if (player.active) { if (e.code === 'Escape') setField(false); return; } if (e.repeat || !['Space', 'Enter'].includes(e.code) || e.target.closest?.('button,a')) return; if (reportNext) { e.preventDefault(); reportNext(); } else if (G && !busy && !G.done && !document.body.classList.contains('on-title')) { e.preventDefault(); runDay(); } });
+  addEventListener('keydown', e => { if (player.active) { if (e.code === 'Escape' && !field.closePanel()) setField(false); return; } if (e.repeat || !['Space', 'Enter'].includes(e.code) || e.target.closest?.('button,a')) return; if (reportNext) { e.preventDefault(); reportNext(); } else if (G && !busy && !G.done && !document.body.classList.contains('on-title')) { e.preventDefault(); runDay(); } });
   soundIcon(); showTitle();
 }
 main();

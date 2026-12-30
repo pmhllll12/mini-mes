@@ -3,6 +3,7 @@ AI 공장장 게임 실시간 서버 - 웹 화면 + MCP(Streamable HTTP) + 서�
 
 - GET  /            사람이 직접 하는 3D 게임 (web/play.html)
 - POST /api/play            스테이지(시드) → 새 판, GET /api/play/{id} 이어하기, POST /api/play/{id} 하루 결정
+- GET  /api/play/{id}/field 현장 모드 상태 (?inspect=설비ID면 센서값도), POST는 조치 {incident_id, action}
 - GET  /league      AI 리그 실시간 화면 (순위표, 공장 그림, 참가 신청)
 - GET  /api/live    화면이 몇 초마다 읽는 현황 JSON (토큰 없음)
 - POST /api/join    이름 → 토큰 발급 (IP당 10분에 3번)
@@ -44,7 +45,7 @@ HERE = Path(__file__).parent
 WEB = HERE / "web"
 STATIC = {                                 # /static/으로 내보내는 파일은 여기 적은 것뿐이다
     "scene.js": "text/javascript", "play.js": "text/javascript", "world.js": "text/javascript",
-    "player.js": "text/javascript", "sound.js": "text/javascript", "play.css": "text/css", "vendor/three.module.min.js": "text/javascript",
+    "player.js": "text/javascript", "field.js": "text/javascript", "sound.js": "text/javascript", "play.css": "text/css", "vendor/three.module.min.js": "text/javascript",
     "vendor/jua-korean.woff2": "font/woff2", "vendor/jua-latin.woff2": "font/woff2",
 }
 MAX_BODY = 10_000                          # 결정 JSON 한 건의 최대 바이트
@@ -235,6 +236,18 @@ def create_app(league: League, public_url: str = "", allowed_hosts: Optional[lis
         except GameError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
 
+    async def play_field(request: Request) -> Response:
+        game_id = request.path_params["game_id"]
+        try:
+            if request.method == "POST":
+                body = await read_json(request)
+                return JSONResponse(solo.field_act(game_id, body.get("incident_id"), body.get("action")))
+            return JSONResponse(solo.field(game_id, request.query_params.get("inspect")), headers={"Cache-Control": "no-store"})
+        except KeyError:
+            return JSONResponse({"error": "저장된 판이 없습니다. 새로 시작해 주세요."}, status_code=404)
+        except GameError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+
     async def api_live(request: Request) -> Response:
         return JSONResponse({**league.snapshot(), "mcp_url": (public_url or str(request.base_url).rstrip("/")) + "/mcp"})
 
@@ -262,6 +275,7 @@ def create_app(league: League, public_url: str = "", allowed_hosts: Optional[lis
         Route("/", page), Route("/league", page), Route("/static/{name:path}", static),
         Route("/api/play", play_new, methods=["POST"]),
         Route("/api/play/{game_id}", play_game, methods=["GET", "POST"]),
+        Route("/api/play/{game_id}/field", play_field, methods=["GET", "POST"]),
         Route("/api/live", api_live), Route("/api/join", api_join, methods=["POST"]),
         Route("/mcp", StreamableHTTPASGIApp(manager)),
     ], lifespan=lifespan)

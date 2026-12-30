@@ -86,6 +86,7 @@ export function createPlayer(world, canvas, { joy, run }) {
 
   return {
     get active() { return on; }, position: pos,
+    heading(x, z) { const dx = x - pos.x, dz = z - pos.z, s = Math.sin(view.yaw), c = Math.cos(view.yaw); return Math.atan2(dx * c - dz * s, -dx * s - dz * c); },   // 보는 방향을 위(0)로 둔 시계 방향 각도
     start() { if (on) return; on = true; clear(); if (!placed) { placed = true; pos.set(-3.1, .2, 4); me.g.rotation.y = Math.PI; } pushOut(pos, RADIUS, world.obstacles()); me.g.visible = true; world.setDriver(driver); },
     stop() { if (!on) return; on = false; clear(); me.g.visible = false; world.setDriver(null); },
   };
