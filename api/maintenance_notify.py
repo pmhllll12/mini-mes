@@ -19,6 +19,8 @@ from models import Equipment, MaintenanceNotification as Sent, MaintenanceRecomm
 from report import KST
 
 REMIND_HOURS = float(os.getenv("MAINT_REMIND_HOURS", "12"))
+# 추천도 알림도 매시 같은 분에 실행되어 몇 초 차이로 기준을 못 넘기면 1시간 늦어지므로 여유를 둔다
+REMIND_MARGIN = timedelta(minutes=5)
 TIMEOUT_SEC = 10
 COLORS = {"created": 0x2F6FDE, "expiring": 0xE67E22}
 
@@ -76,7 +78,7 @@ def notify_pending(db: Session, equipment_ids: List[str], now: Optional[datetime
         if rec.status != "pending":  # 앞 알림을 보내는 사이 처리된 추천
             continue
         left = rec.created_at + timedelta(hours=EXPIRE_HOURS) - now
-        kind = "expiring" if left <= timedelta(hours=REMIND_HOURS) else "created"
+        kind = "expiring" if left <= timedelta(hours=REMIND_HOURS) + REMIND_MARGIN else "created"
         # 기록을 먼저 넣고 발송에 성공해야 커밋한다. 동시에 실행된 다른 요청은 이 행을 기다렸다가 건너뛴다
         claimed = db.execute(insert(Sent).values(recommendation_id=rec_id, kind=kind)
                              .on_conflict_do_nothing().returning(Sent.kind)).first()
