@@ -285,6 +285,15 @@ def test_reminder_is_sent_once_before_expiry(db, discord):
     assert titles == [f"정비 추천 · {EQ} 테스트 설비", f"정비 추천 만료 약 12시간 전 · {EQ} 테스트 설비"]
 
 
+def test_reminder_is_not_delayed_when_hourly_run_is_slightly_early(db, discord):
+    rid = _add_rec(db, 0, "pending")
+    created = db.get(models.MaintenanceRecommendation, rid).created_at
+    notify.notify_pending(db, [EQ], created)
+    # 만료 12시간 전 실행이 1초 일러도 다음 시간으로 밀리지 않는다 (12-30 서버에서 1시간 늦은 사례)
+    assert notify.notify_pending(db, [EQ], created + timedelta(hours=36, seconds=-1)) == 1
+    assert "만료 약 12시간 전" in discord.sent[-1]["embeds"][0]["title"]
+
+
 @pytest.mark.parametrize("status", ["approved", "rejected", "done", "expired"])
 def test_handled_recommendation_is_not_notified(db, discord, status):
     _add_rec(db, 40, status)
