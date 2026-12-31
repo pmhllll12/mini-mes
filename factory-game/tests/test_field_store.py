@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 
 from field import CAUSES, FieldShift, describe
-from field_store import FieldStore
+from field_store import FieldStore, StoreError
 from solo import SoloGames
 
 
@@ -112,3 +112,17 @@ def test_describe_uses_words_and_survives_unknown_keys():
     out = describe(record())
     assert out["cause"] == CAUSES["jam"].name and out["actions"][0] == CAUSES["cooling"].action
     assert describe({**record(), "cause": "gone", "actions": ["gone"]})["cause"] == "gone"
+
+
+def test_rush_board_is_sent_at_once_and_reports_failure(api):
+    store = FieldStore(api.url)
+    store.save_rush({"rush_id": "a"})
+    store.rush_board(1, "week", "a", 10)
+    assert api.saved == [{"rush_id": "a"}] and api.asked == "/rush-scores?rules_version=1&period=week&rush_id=a&limit=10"
+    api.status = 500
+    for broken in (store, FieldStore(""), FieldStore("http://127.0.0.1:9")):
+        with pytest.raises(StoreError):
+            broken.save_rush({"rush_id": "b"})
+        with pytest.raises(StoreError):
+            broken.rush_board(1, "all", "b", 10)
+    assert len(api.saved) == 1 and not store.pending

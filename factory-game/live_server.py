@@ -5,6 +5,7 @@ AI 공장장 게임 실시간 서버 - 웹 화면 + MCP(Streamable HTTP) + 서�
 - POST /api/play            스테이지(시드) → 새 판, GET /api/play/{id} 이어하기, POST /api/play/{id} 하루 결정
 - GET  /api/play/{id}/field 현장 모드 상태 (?inspect=설비ID면 센서값도), POST는 조치 {incident_id, action}
 - POST /api/play/{id}/rush  3분 출동 시작. 그 뒤로는 위의 field에 ?rush=1을 붙인다
+- GET  /api/play/{id}/rush/board 순위 (?period=week|all), POST는 끝난 출동을 이름으로 등록 {name}하고 순위를 돌려준다
 - GET  /api/play/{id}/field/history 최근 조치 이력과 평균 조치 시간(MTTR)
 - GET  /build 공장 짓기 화면, POST /api/build 새 공장 {layout, progress}, GET·POST /api/build/{id} 상태와 놓기·철거 {ops}, 고장 조치 {fix}, 정비 {care} (build.py)
 - GET  /league      AI 리그 실시간 화면 (순위표, 공장 그림, 참가 신청)
@@ -14,7 +15,7 @@ AI 공장장 게임 실시간 서버 - 웹 화면 + MCP(Streamable HTTP) + 서�
 - 서버 시계가 DAY_SECONDS마다 모든 공장을 하루씩 넘긴다 (live.League)
 
 환경 변수: FACTORY_SEED(1), DAY_SECONDS(120), STATE_FILE(logs/live/state.json), LOG_DIR(logs/live, 끝난 판 기록), PUBLIC_URL(화면의 접속 안내용), MES_PUBLIC_URL(첫 화면의 mini-mes 링크, 비우면 숨김),
-          MES_API_URL(현장 모드 조치 이력을 저장할 mini-mes API 주소, 비우면 저장하지 않음),
+          MES_API_URL(현장 모드 조치 이력과 3분 출동 순위를 저장할 mini-mes API 주소, 비우면 저장하지 않음),
           ALLOWED_HOSTS(쉼표, 비우면 localhost만 — DNS 리바인딩 방지), MAX_PLAYERS(50), HOST(127.0.0.1), PORT(8090)
 실행: python factory-game/live_server.py   (pip install -r factory-game/requirements-mcp.txt)
 """
@@ -43,8 +44,9 @@ from starlette.routing import Route
 import mcp_server
 from build import BuildGames
 from field import describe
-from field_store import FieldStore
+from field_store import FieldStore, StoreError
 from live import League
+from rush import RULES_VERSION
 from session import GameError
 from solo import SoloGames
 
@@ -56,7 +58,7 @@ STATIC = {                                 # /static/으로 내보내는 파일�
     "build.js": "text/javascript", "build3d.js": "text/javascript", "build.css": "text/css",
     "vendor/jua-korean.woff2": "font/woff2", "vendor/jua-latin.woff2": "font/woff2",
 }
-HISTORY_ITEMS = 10
+HISTORY_ITEMS = BOARD_ITEMS = 10
 RESEND_SECONDS = 5
 MAX_BODY = 10_000                          # 결정 JSON 한 건의 최대 바이트
 logger = logging.getLogger("factory-game-live")
@@ -192,7 +194,7 @@ def create_app(league: League, public_url: str = "", allowed_hosts: Optional[lis
                run_clock: bool = True, mes_url: str = "", store: Optional[FieldStore] = None) -> Starlette:
     live, limit = Live(league), JoinLimit()
     store = store or FieldStore()
-    solo, solo_limit = SoloGames(store=store), JoinLimit(n=30)
+    solo, solo_limit, score_limit = SoloGames(store=store), JoinLimit(n=30), JoinLimit(n=20)
     build, build_limit = BuildGames(), JoinLimit(n=30)
     if allowed_hosts:
         security = TransportSecuritySettings(enable_dns_rebinding_protection=True, allowed_hosts=allowed_hosts,
@@ -292,6 +294,28 @@ def create_app(league: League, public_url: str = "", allowed_hosts: Optional[lis
         out = await anyio.to_thread.run_sync(store.history, play_id, HISTORY_ITEMS, local)
         return JSONResponse({**out, "items": [describe(i) for i in out["items"]]}, headers={"Cache-Control": "no-store"})
 
+    async def rush_board(request: Request) -> Response:
+        game_id, period = request.path_params["game_id"], request.query_params.get("period", "week")
+        if period not in ("week", "all"):
+            return JSONResponse({"error": "기간은 week나 all입니다"}, status_code=400)
+        try:
+            if request.method == "POST":
+                record = solo.rush_record(game_id, (await read_json(request)).get("name"))
+                if not score_limit.allow(client_ip(request)):
+                    return JSONResponse({"error": "너무 자주 등록했습니다. 잠시 뒤 다시 해 주세요."}, status_code=429)
+                await anyio.to_thread.run_sync(store.save_rush, record)
+                rush_id = record["rush_id"]
+            else:
+                rush_id = solo.rush_id(game_id)
+            out = await anyio.to_thread.run_sync(store.rush_board, RULES_VERSION, period, rush_id, BOARD_ITEMS)
+            return JSONResponse(out, headers={"Cache-Control": "no-store"})
+        except KeyError:
+            return JSONResponse({"error": "저장된 판이 없습니다. 새로 시작해 주세요."}, status_code=404)
+        except GameError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        except StoreError:
+            return JSONResponse({"error": "순위표에 연결하지 못했습니다. 잠시 뒤 다시 해 주세요."}, status_code=503)
+
     async def resend() -> None:
         """조치 이력 저장. 화면을 기다리게 하지 않으려고 따로 보내고, 실패하면 간격을 두고 다시 보낸다"""
         while True:
@@ -329,6 +353,7 @@ def create_app(league: League, public_url: str = "", allowed_hosts: Optional[lis
         Route("/api/play/{game_id}", play_game, methods=["GET", "POST"]),
         Route("/api/play/{game_id}/field", play_field, methods=["GET", "POST"]),
         Route("/api/play/{game_id}/rush", play_field, methods=["POST"]),
+        Route("/api/play/{game_id}/rush/board", rush_board, methods=["GET", "POST"]),
         Route("/api/play/{game_id}/field/history", play_field_history),
         Route("/api/build", build_new, methods=["POST"]), Route("/api/build/{game_id}", build_game, methods=["GET", "POST"]),
         Route("/api/live", api_live), Route("/api/join", api_join, methods=["POST"]),

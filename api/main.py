@@ -8,7 +8,7 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 from datetime import date, datetime, timedelta, timezone
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from fastapi import FastAPI, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
@@ -29,6 +29,7 @@ import inspection as insp
 import maintenance as maint
 import maintenance_notify
 import rag
+import rush_scores
 from embedders import EmbedderUnavailable, get_embedder, search_models
 from report import REPORT_COLUMNS, build_daily_report, load_daily_reports, save_daily_report, yesterday_kst
 from nlq_providers import SYSTEM_PROMPT, ClaudeProvider, GeminiProvider, NLQProviderError, OpenAICompatProvider, user_message
@@ -309,6 +310,26 @@ def get_field_incidents(
 ):
     """한 판의 최근 조치 이력과 평균 조치 시간(MTTR). all은 모든 판의 평균"""
     return field_incidents.history(db, play_id, limit)
+
+
+# ---------- 게임 3분 출동의 순위표 ----------
+
+@app.post("/rush-scores", response_model=schemas.RushScoreOut, status_code=201)
+def create_rush_score(payload: schemas.RushScoreIn, db: Session = Depends(get_db)):
+    """게임 서버가 클러스터 안에서 부른다 (공개 주소의 POST는 basic-auth). 같은 출동을 다시 보내면 처음 저장한 것을 돌려준다"""
+    return rush_scores.save(db, payload.model_dump())
+
+
+@app.get("/rush-scores", response_model=schemas.RushBoardOut)
+def get_rush_scores(
+    rules_version: int = Query(..., ge=1, le=1000, description="점수 규칙 번호. 같은 규칙끼리만 순위를 낸다"),
+    period: Literal["all", "week"] = Query("all", description="week는 KST 월요일 00:00부터"),
+    rush_id: Optional[str] = Query(None, pattern="^[0-9a-f]{32}$", description="이 출동을 등록한 이름의 순위를 me로 받는다"),
+    limit: int = Query(10, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    """3분 출동 순위. 이름마다 최고 기록 하나, 동점이면 먼저 세운 기록이 위"""
+    return rush_scores.board(db, rules_version, period, rush_id, limit)
 
 
 # ---------- 정비 추천 (규칙이 추천, 사람이 승인/거절) ----------

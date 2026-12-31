@@ -141,6 +141,23 @@ CREATE TABLE IF NOT EXISTS field_incident (
     UNIQUE (play_id, incident_no)                       -- 게임이 다시 보내도 한 번만 저장
 );
 
+-- 게임(factory-game) 3분 출동의 순위표. 이름을 등록한 출동 1번 = 1행. 점수는 게임 서버가 계산한 값
+CREATE TABLE IF NOT EXISTS rush_score (
+    score_id      BIGSERIAL PRIMARY KEY,
+    rush_id       VARCHAR(32) NOT NULL UNIQUE,          -- 출동 1번의 무작위 값. 다시 보내도 한 번만 저장
+    nickname      VARCHAR(16) NOT NULL,                 -- 로그인이 없어 본인 확인은 하지 않는다
+    score         INTEGER NOT NULL CHECK (score >= 0),
+    stars         SMALLINT NOT NULL CHECK (stars BETWEEN 0 AND 3),
+    solved        INTEGER NOT NULL CHECK (solved >= 0),             -- 해결한 이상 수
+    first_try     INTEGER NOT NULL CHECK (first_try BETWEEN 0 AND solved),
+    best_combo    INTEGER NOT NULL CHECK (best_combo >= 0),
+    mttr_sec      NUMERIC(6,1),                         -- 평균 조치 시간 (하나도 못 고치면 NULL)
+    end_reason    VARCHAR(10) NOT NULL CHECK (end_reason IN ('time', 'down')),   -- 끝까지 버팀 / 공장 멈춤
+    rules_version SMALLINT NOT NULL,                    -- factory-game/rush.py RULES_VERSION. 같은 규칙끼리만 순위를 낸다
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_rush_score_rank ON rush_score (rules_version, score DESC, created_at);
+
 -- 정밀가공 품질보증 데이터셋(KAMP, 2022-08-23~25 가공 1,085건). 기존 설비 테이블과 연결하지 않는 별도 도메인
 -- 적재: api/load_machining_quality.py (원본 CSV는 커밋하지 않음 - README "사용 데이터")
 -- 센서 값은 단위 미상(설비 원시값)이라 _raw. 원본 컬럼명 대응은 api/machining_quality.py

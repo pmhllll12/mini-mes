@@ -163,3 +163,14 @@ def test_build_mode(server):
     assert httpx2.post(where, json={"ops": [{**belt, "x": 99}]}).status_code == 400
     assert httpx2.post(url + "/api/build", json={"layout": "x"}).status_code == 400
     assert httpx2.get(url + "/api/build/none").status_code == 404
+
+
+def test_rush_board_errors(server):
+    url, _ = server
+    game = httpx2.post(url + "/api/play", json={"stage": 1}).json()["id"]
+    path = f"{url}/api/play/{game}/rush/board"
+    assert httpx2.get(path).status_code == 503                                      # 저장소 주소 없이 켠 서버
+    assert httpx2.get(path + "?period=day").status_code == 400
+    assert httpx2.get(url + "/api/play/none/rush/board").status_code == 404
+    sent = httpx2.post(path, json={"name": "공장장", "score": 99999})
+    assert sent.status_code == 400 and "기록이 없습니다" in sent.json()["error"]
