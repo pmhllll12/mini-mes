@@ -14,6 +14,7 @@ from mcp import ClientSession  # noqa: E402
 from mcp.client.streamable_http import streamable_http_client  # noqa: E402
 
 from live import League  # noqa: E402
+import live_server  # noqa: E402
 from live_server import JoinLimit, create_app, mes_link  # noqa: E402
 
 
@@ -174,3 +175,29 @@ def test_rush_board_errors(server):
     assert httpx2.get(url + "/api/play/none/rush/board").status_code == 404
     sent = httpx2.post(path, json={"name": "공장장", "score": 99999})
     assert sent.status_code == 400 and "기록이 없습니다" in sent.json()["error"]
+
+
+def test_static_urls_change_with_the_files(server, monkeypatch, tmp_path):
+    """앞단(Cloudflare)이 화면 파일을 오래 보관하므로, 내용이 바뀌면 주소가 바뀌어야 새 화면이 나온다"""
+    url, _ = server
+    version = live_server.static_version()
+    for page in ("/", "/build", "/league"):
+        links = re.findall(r'"(/static/[^"]+)"', httpx2.get(url + page).text)
+        assert links and all(link.startswith((f"/static/{version}/", "/static/vendor/")) for link in links)
+        for link in links:
+            got = httpx2.get(url + link)
+            assert got.status_code == 200 and got.headers["cache-control"] == "public, max-age=604800"
+    for name in ("world.js", "vendor/three.module.min.js"):                          # JS가 상대 경로로 부르는 파일
+        assert httpx2.get(f"{url}/static/{version}/{name}").status_code == 200
+    old = httpx2.get(url + "/static/v-000000000000/play.js")
+    assert old.status_code == 200 and old.headers["cache-control"] == "no-store"
+    assert httpx2.get(url + "/static/play.js").headers["cache-control"] == "no-cache"
+    assert httpx2.get(f"{url}/static/{version}/../live_server.py").status_code == 404
+    assert httpx2.get(f"{url}/static/{version}/play.html").status_code == 404
+    for name in live_server.STATIC:
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_bytes((live_server.WEB / name).read_bytes())
+    monkeypatch.setattr(live_server, "WEB", tmp_path)
+    assert live_server.static_version() == version                                   # 시각이 달라도 내용이 같으면 같은 버전
+    (tmp_path / "field.js").write_text("// changed", encoding="utf-8")
+    assert live_server.static_version() != version
