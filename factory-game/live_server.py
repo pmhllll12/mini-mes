@@ -20,6 +20,7 @@ AI 공장장 게임 실시간 서버 - 웹 화면 + MCP(Streamable HTTP) + 서�
 실행: python factory-game/live_server.py   (pip install -r factory-game/requirements-mcp.txt)
 """
 import contextlib
+import hashlib
 import html
 import json
 import logging
@@ -27,6 +28,7 @@ import os
 import sys
 import time
 from collections import defaultdict, deque
+from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
@@ -184,6 +186,26 @@ def client_ip(request: Request) -> str:
     return request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "?")
 
 
+@lru_cache(maxsize=1)
+def _static_hash(stats: tuple) -> str:
+    digest = hashlib.sha256()
+    for name in sorted(STATIC):
+        digest.update(name.encode() + (WEB / name).read_bytes())
+    return "v-" + digest.hexdigest()[:12]
+
+
+def static_version() -> str:
+    """화면 파일 내용으로 만든 버전. 켜 둔 채 파일을 고쳐도 바뀐다.
+    Cloudflare가 no-cache를 4시간 보관으로 바꿔 배포 뒤에도 옛 화면이 남으므로, 내용이 바뀌면 주소도 바뀌게 한다"""
+    return _static_hash(tuple((n, (WEB / n).stat().st_mtime_ns, (WEB / n).stat().st_size) for n in STATIC))
+
+
+def with_version(page: str) -> str:
+    """/static/play.js → /static/v-<해시>/play.js. JS끼리는 상대 경로로 부르므로 같은 버전을 따라간다.
+    글꼴은 CSS가 버전 없는 주소로 부르고 바뀌지 않으므로 그대로 둔다"""
+    return page.replace('"/static/', f'"/static/{static_version()}/').replace(f'/static/{static_version()}/vendor/', "/static/vendor/")
+
+
 def mes_link(url: str) -> str:
     """mini-mes로 가는 링크. 주소가 없으면(혼자 실행할 때) 빈 문자열이라 보이지 않는다"""
     url = url.strip()
@@ -208,13 +230,18 @@ def create_app(league: League, public_url: str = "", allowed_hosts: Optional[lis
     async def page(request: Request) -> Response:
         name = {"/league": "live.html", "/build": "build.html"}.get(request.url.path, "play.html")
         text = (WEB / name).read_text(encoding="utf-8").replace("__MES_LINK__", mes_link(mes_url))
-        return HTMLResponse(text, headers={"Cache-Control": "no-cache"})
+        return HTMLResponse(with_version(text), headers={"Cache-Control": "no-cache"})
 
     async def static(request: Request) -> Response:
-        name = request.path_params["name"]
+        name, version = request.path_params["name"], None
+        if name.startswith("v-"):
+            version, _, name = name.partition("/")
         if name not in STATIC:
             return Response(status_code=404)
-        cache = "public, max-age=604800" if name.startswith("vendor/") else "no-cache"
+        if version is not None:                 # 배포 전에 열어 둔 화면이 옛 주소로 부르면 새 파일을 주되 보관하지 않게 한다
+            cache = "public, max-age=604800" if version == static_version() else "no-store"
+        else:
+            cache = "public, max-age=604800" if name.startswith("vendor/") else "no-cache"
         return FileResponse(WEB / name, media_type=STATIC[name], headers={"Cache-Control": cache})
 
     async def read_json(request: Request) -> dict:
