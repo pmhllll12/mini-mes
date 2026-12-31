@@ -1,11 +1,12 @@
 """3분 출동: 시간, 점수, 연속, 종료 조건. 가상 플레이어로 난이도 순서도 확인한다."""
 import random
+import unicodedata
 
 import pytest
 
 from field import FieldShift
 from field_store import FieldStore
-from rush import DURATION, FAIL_AT, RETRY_POINTS, SECOND_AT, STARS, RushShift
+from rush import DURATION, FAIL_AT, RETRY_POINTS, RULES_VERSION, SECOND_AT, STARS, RushShift
 from session import GameError
 from solo import SoloGames
 
@@ -146,3 +147,23 @@ def test_rush_is_separate_from_field_and_history(clock):
     assert not games.store.pending and games.field_records(game)[1] == [] and games.state(game) == before
     games.rush_start(game)
     assert games.rushes[game] is not shift and type(games.shifts[game]) is FieldShift
+
+
+def test_record_for_the_board(clock):
+    games = SoloGames(clock=clock)
+    game = games.new(1)["id"]
+    with pytest.raises(GameError, match="기록이 없습니다"):
+        games.rush_record(game, "공장장")
+    assert games.rush_id(game) == games.field_records(game)[0]
+    games.rush_start(game)
+    with pytest.raises(GameError, match="끝난 뒤"):
+        games.rush_record(game, "공장장")
+    while not games.rushes[game].result:
+        clock.t += 1
+        games.field(game, rush=True)
+    out, result = games.rush_record(game, unicodedata.normalize("NFD", "  공장장   1 ")), games.rushes[game].result          # 풀린 자모와 겹친 공백
+    assert out["nickname"] == "공장장 1" and out["score"] == result["score"] and out["end_reason"] == result["reason"] == "down"
+    assert out["rush_id"] == games.rush_id(game) != game and out["mttr_sec"] is None and out["rules_version"] == RULES_VERSION
+    for bad in ("x", "<b>이름</b>", "가" * 17, None, 12):
+        with pytest.raises(GameError, match="이름은"):
+            games.rush_record(game, bad)

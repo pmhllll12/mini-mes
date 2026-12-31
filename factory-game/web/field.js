@@ -114,7 +114,7 @@ export function createField(world, player, { api, toast, store, onLost }) {
     closePanel(); closeHistory(); const b = best();
     rushCard(`<h3>3분 출동</h3><div class="stars">${stars(b?.stars || 0)}</div><p>${b ? `최고 기록 ${b.score.toLocaleString('ko-KR')}점` : '아직 기록이 없습니다'}</p>
       <ul><li>3분 동안 설비 이상을 최대한 많이 고치세요.</li><li>빨리 고칠수록, 한 번에 맞히는 것이 이어질수록 점수가 커집니다.</li><li>공장 가동률이 60%까지 떨어지면 바로 끝납니다.</li></ul>
-      <div class="acts"><button class="big alt" data-rush="close">닫기</button><button class="big" data-rush="go">출동!</button></div>`);
+      <div class="acts"><button class="big alt" data-rush="close">닫기</button><button class="big" data-rush="go">출동!</button></div><button class="link" data-rush="board">순위 보기</button><div id="r-board"></div>`);
   }
   async function startRush() {
     const from = run; $('rushbox').querySelectorAll('button').forEach(b => { b.disabled = true; });
@@ -126,10 +126,28 @@ export function createField(world, player, { api, toast, store, onLost }) {
     r.stars ? sfx.win() : sfx.lose();
     rushCard(`<h3>${r.reason === 'time' ? '출동 완료!' : '공장이 멈췄습니다'}</h3><div class="stars">${stars(r.stars)}</div><p class="sum">${r.score.toLocaleString('ko-KR')}점</p><p>${record ? '새 최고 기록!' : `최고 기록 ${(old?.score || 0).toLocaleString('ko-KR')}점`}</p>
       <dl><dt>해결한 이상</dt><dd>${r.solved}건</dd><dt>한 번에 맞힘</dt><dd>${r.first_try}건 (최대 ${r.best_combo}연속)</dd><dt>평균 조치 시간</dt><dd>${r.mttr_sec === null ? '-' : clockText(r.mttr_sec)}</dd>${r.slowest ? `<dt>가장 오래 걸린 이상</dt><dd>${name(EQ.indexOf(r.slowest.equipment_id))} ${esc(r.slowest.cause)}, ${clockText(r.slowest.duration_sec)}</dd>` : ''}${r.bonus ? `<dt>가동률 보너스</dt><dd>+${r.bonus}점</dd>` : ''}</dl>
+      <form id="r-form"><label for="r-name">순위표에 올릴 이름</label><div><input id="r-name" maxlength="16" autocomplete="off" placeholder="2~16자" value="${esc(store.get('fg-name', ''))}"><button data-rush="save">순위 등록</button></div><small>누구나 볼 수 있으니 실명은 쓰지 마세요.</small></form><div id="r-board"></div>
       ${r.stars === 0 ? '<p>설비 여러 대를 오래 두면 가동률이 빠르게 떨어집니다. 먼저 난 이상부터 고쳐 보세요.</p>' : ''}<div class="acts"><button class="big alt" data-rush="close">현장으로</button><button class="big" data-rush="go">다시 출동</button></div>`);
   }
   $('b-rush').onclick = () => { sfx.tap(); if (run?.rush) { enterShift(run.id, false); poll(); toast('출동을 그만뒀습니다'); } else askRush(); };
-  $('rushbox').addEventListener('click', e => { const b = e.target.closest('[data-rush]'); if (!b) return; if (b.dataset.rush === 'go') startRush(); else { sfx.tap(); closeRushCard(); } });
+  // 순위: 점수는 서버가 가진 것을 쓰고 이름만 보낸다. 이름마다 최고 기록 하나만 보인다
+  const rankRow = (r, me) => `<li class="${me ? 'me' : ''}"><b>${r.rank}</b><strong>${esc(r.nickname)}</strong><em>${r.score.toLocaleString('ko-KR')}점</em></li>`;
+  function drawBoard(b) {
+    const tab = (p, t) => `<button data-period="${p}" aria-pressed="${b.period === p}">${t}</button>`, mine = r => b.me?.rank === r.rank;
+    $('r-board').innerHTML = `<div class="tabs">${tab('week', '이번 주')}${tab('all', '전체')}</div>`
+      + (b.items.length ? `<ol>${b.items.map(r => rankRow(r, mine(r))).join('')}${b.me && !b.items.some(mine) ? '<li class="gap">⋯</li>' + rankRow(b.me, true) : ''}</ol><small>${b.players}명 참가, 이름마다 최고 기록</small>` : '<p>아직 기록이 없습니다. 첫 번째로 올려 보세요!</p>');
+  }
+  async function board(period, name) {                                                     // name이 있으면 등록하고, 없으면 보기만 한다
+    const mine = run, box = $('r-board'), ask = ++asked, buttons = $('rushbox').querySelectorAll('[data-rush=save],[data-rush=board],[data-period]'); buttons.forEach(b => { b.disabled = true; });
+    try {
+      const out = await api(`/${mine.id}/rush/board?period=${period}`, name === undefined ? undefined : { name }); if (run !== mine || ask !== asked || !box.isConnected) return;
+      if (name !== undefined) { store.set('fg-name', name); $('r-form').remove(); sfx.badge(); } $('rushbox').querySelector('[data-rush=board]')?.remove();
+      drawBoard(out); box.scrollIntoView({ block: 'nearest' });
+    } catch (e) { if (run !== mine || ask !== asked || !box.isConnected) return; if (e.status === 404) return onLost(e.message); toast(e.status ? e.message : '서버에 연결하지 못했습니다.', 'bad'); buttons.forEach(b => { b.disabled = false; }); }
+  }
+  $('rushbox').addEventListener('click', e => { const b = e.target.closest('[data-rush],[data-period]'); if (!b || b.dataset.rush === 'save') return; if (b.dataset.rush === 'go') return startRush(); sfx.tap(); if (b.dataset.rush === 'close') closeRushCard(); else board(b.dataset.period || 'week'); });
+  $('rushbox').addEventListener('submit', e => { e.preventDefault(); const name = $('r-name').value.trim(); if (name.length < 2) { toast('이름을 2자 이상 써 주세요', 'bad'); $('r-name').focus(); } else if (!$('r-form').querySelector('button').disabled) board('week', name); });
+  $('rushbox').addEventListener('keydown', e => { if (e.target.id === 'r-name' && e.code !== 'Escape') e.stopPropagation(); });   // 이름을 쓰는 동안 WASD가 이동 키로 먹히지 않게
 
   $('b-history').onclick = toggleHistory; $('hi-close').onclick = closeHistory;
   $('i-acts').addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b) act(b.dataset.act); });

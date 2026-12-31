@@ -8,12 +8,14 @@
 """
 import secrets
 import time
+import unicodedata
 from collections import OrderedDict
 from functools import lru_cache
 from typing import Dict, Optional
 
 from field import FieldShift
 from field_store import FieldStore
+from live import NAME_RE
 from play import play
 from rush import RushShift
 from rush import rules as rush_rules
@@ -104,6 +106,23 @@ class SoloGames:
             raise GameError("끝난 판에서는 현장에 나갈 수 없습니다")
         self.rushes[game_id] = RushShift(clock=self.clock)
         return {**self.field(game_id, rush=True), "rules": rush_rules()}
+
+    def rush_record(self, game_id: str, name) -> dict:
+        """끝난 출동을 순위표에 올릴 값. 점수는 여기 있는 것만 쓰고 화면에서는 이름만 받는다"""
+        self._get(game_id)
+        # 맥에서는 한글 자모가 풀려서 올 수 있어 합친다
+        name = " ".join(unicodedata.normalize("NFC", name).split()) if isinstance(name, str) else ""
+        if not NAME_RE.match(name):
+            raise GameError("이름은 2~16자의 한글, 영문, 숫자, 공백, _, - 로 정해 주세요")
+        if game_id not in self.rushes:
+            raise GameError("등록할 출동 기록이 없습니다")
+        return self.rushes[game_id].record(name)
+
+    def rush_id(self, game_id: str) -> str:
+        """순위표에서 내 순위를 찾을 번호. 아직 출동하지 않았으면 이번 판 번호 (등록된 것이 없으니 순위도 없다)"""
+        self._get(game_id)
+        shift = self.rushes.get(game_id)
+        return shift.play_id if shift else self.field_records(game_id)[0]
 
     def field_records(self, game_id: str) -> tuple:
         """이력을 찾을 번호와 이번 판의 이력 (메모리)"""

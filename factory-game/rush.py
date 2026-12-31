@@ -3,12 +3,14 @@
 
 - 이상 발생, 센서값, 조치 판정은 field.py와 같다. 여기서는 간격·하락 속도·점수·끝나는 조건만 정한다
 - 30일 게임의 결과를 바꾸지 않고, 조치 이력(MTTR)에도 저장하지 않는다 (서두른 기록이 평균을 흐리지 않게)
+- 끝난 출동은 이름을 넣으면 순위표에 올릴 수 있다 (record()). 점수에 영향을 주는 값을 바꾸면 RULES_VERSION을 1 올린다
 - 숫자는 tests/test_rush.py의 가상 플레이어로 맞춘 것이다. 실제 사람의 기록으로 확인한 값이 아니다
 """
 from engine import EQUIPMENT_IDS
 from field import CAUSES, FieldShift
 from session import GameError
 
+RULES_VERSION = 1                      # 순위는 같은 번호끼리만 낸다
 DURATION = 180.0
 FAIL_AT = 60.0                         # 설비 3대의 평균 가동률이 이 값까지 떨어지면 끝난다 (%)
 SECOND_AT = 60.0                       # 이 시각부터 두 대가 함께 고장 날 수 있다 (초)
@@ -102,6 +104,14 @@ class RushShift(FieldShift):
             "mttr_sec": round(sum(times) / len(times), 1) if times else None, "plant": round(self.plant(), 1),
             "slowest": slowest and {"equipment_id": slowest["equipment_id"], "cause": CAUSES[slowest["cause"]].name,
                                     "duration_sec": slowest["duration_sec"]}}
+
+    def record(self, nickname: str) -> dict:
+        """순위표에 저장할 값 (끝난 출동만)"""
+        if not self.result:
+            raise GameError("출동이 끝난 뒤에 등록할 수 있습니다")
+        keys = ("score", "stars", "solved", "first_try", "best_combo", "mttr_sec")
+        return {"rush_id": self.play_id, "nickname": nickname, **{k: self.result[k] for k in keys},
+                "end_reason": self.result["reason"], "rules_version": RULES_VERSION}
 
     def state(self, down=()) -> dict:
         return {**super().state(), "rush": {

@@ -1,6 +1,6 @@
 from datetime import date, datetime
 from typing import Annotated, Any, Dict, List, Literal, Optional
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 
 class ProductionLogIn(BaseModel):
@@ -297,6 +297,52 @@ class FieldHistoryOut(BaseModel):
     items: List[FieldIncidentOut]
     play: Optional[MttrOut]
     all: MttrOut
+
+
+class RushScoreIn(BaseModel):
+    """게임 3분 출동 1번의 결과. 점수는 게임 서버가 계산한 값"""
+    rush_id: str = Field(pattern="^[0-9a-f]{32}$")
+    nickname: str = Field(pattern="^[0-9A-Za-z가-힣_ -]{2,16}$")
+    score: int = Field(ge=0, le=1_000_000)
+    stars: int = Field(ge=0, le=3)
+    solved: int = Field(ge=0, le=1000)
+    first_try: int = Field(ge=0, le=1000)
+    best_combo: int = Field(ge=0, le=1000)
+    mttr_sec: Optional[float] = Field(ge=0, le=10_000)
+    end_reason: Literal["time", "down"]
+    rules_version: int = Field(ge=1, le=1000)
+
+    @model_validator(mode="after")
+    def first_try_within_solved(self):
+        if self.first_try > self.solved:
+            raise ValueError("first_try must not exceed solved")
+        return self
+
+
+class RushScoreOut(RushScoreIn):
+    model_config = ConfigDict(from_attributes=True)
+
+    score_id: int
+    created_at: datetime
+
+
+class RushRankOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    rank: int
+    nickname: str
+    score: int
+    stars: int
+    solved: int
+    created_at: datetime
+
+
+class RushBoardOut(BaseModel):
+    """이름마다 최고 기록 하나로 낸 순위. players는 순위에 오른 이름 수, me는 물어본 출동을 등록한 이름의 순위"""
+    period: Literal["all", "week"]
+    players: int
+    items: List[RushRankOut]
+    me: Optional[RushRankOut]
 
 
 class MaintenanceRecommendationOut(BaseModel):

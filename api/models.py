@@ -142,6 +142,33 @@ class FieldIncident(Base):
     created_at = Column(TIMESTAMP(timezone=True), server_default=text("now()"), nullable=False)
 
 
+class RushScore(Base):
+    """게임 3분 출동의 순위표 1건 (db/schema.sql과 같은 정의 - 운영 DB에서는 create_all이 이 테이블을 만든다)"""
+    __tablename__ = "rush_score"
+    __table_args__ = (
+        CheckConstraint("score >= 0"),
+        CheckConstraint("stars BETWEEN 0 AND 3"),
+        CheckConstraint("solved >= 0"),
+        CheckConstraint("first_try BETWEEN 0 AND solved"),
+        CheckConstraint("best_combo >= 0"),
+        CheckConstraint("end_reason IN ('time', 'down')"),
+        Index("idx_rush_score_rank", "rules_version", text("score DESC"), "created_at"),
+    )
+
+    score_id = Column(BigInteger, primary_key=True, autoincrement=True)
+    rush_id = Column(String(32), nullable=False, unique=True)
+    nickname = Column(String(16), nullable=False)
+    score = Column(Integer, nullable=False)
+    stars = Column(SmallInteger, nullable=False)
+    solved = Column(Integer, nullable=False)
+    first_try = Column(Integer, nullable=False)
+    best_combo = Column(Integer, nullable=False)
+    mttr_sec = Column(Numeric(6, 1))
+    end_reason = Column(String(10), nullable=False)
+    rules_version = Column(SmallInteger, nullable=False)
+    created_at = Column(TIMESTAMP(timezone=True), server_default=text("now()"), nullable=False)
+
+
 class MachiningQualityRecord(Base):
     """정밀가공 품질보증 데이터셋(KAMP) 1건. 설비 테이블과 연결하지 않는 별도 도메인 (db/schema.sql 주석 참고)"""
     __tablename__ = "machining_quality_record"
